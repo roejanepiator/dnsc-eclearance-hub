@@ -2,14 +2,29 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
-
-from .routes import students
 from .routes import students, clearance
 from .db import init_db
-init_db()
 
 
 app = FastAPI(title="DNSC e-Clearance Hub")
+
+
+@app.on_event("startup")
+def startup():
+    init_db()  # ✅ Creates tables on first run
+
+
+# ─────────────────────────────────────────────
+# 📍 API Routes
+# ─────────────────────────────────────────────
+
+app.include_router(students.router, prefix="/students", tags=["Students"])
+app.include_router(clearance.router, prefix="/clearance", tags=["Clearance"])
+
+
+@app.get("/health", tags=["System"])
+def health_check():
+    return {"status": "ok"}
 
 
 # ─────────────────────────────────────────────
@@ -43,29 +58,3 @@ async def validation_exception_handler(request: Request, exc):
         status_code=422,
         content={"detail": errors}
     )
-
-
-# ─────────────────────────────────────────────
-# 🔓 Public Routes
-# ─────────────────────────────────────────────
-
-@app.get("/health", tags=["System"])
-def health():
-    return {"status": "ok"}
-
-
-# ─────────────────────────────────────────────
-# 📍 API v1 Routes — from routes/students.py
-# ─────────────────────────────────────────────
-
-app.include_router(
-    students.router,
-    prefix="/students",
-    tags=["Students"]
-)
-
-app.include_router(
-    clearance.router,
-    prefix="/clearance",
-    tags=["Clearance"]
-)

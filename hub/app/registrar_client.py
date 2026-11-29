@@ -58,3 +58,6 @@ class RegistrarClient:
             if not body["has_next"]:
                 return students
             page += 1
+
+
+registrar = RegistrarClient()
