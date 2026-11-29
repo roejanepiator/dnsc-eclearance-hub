@@ -40,14 +40,25 @@ def parse_accounting_csv(data, registrar_ids, export_date):
         raise AdapterError(f"Accounting CSV is not valid UTF-8: {exc}") from exc
 
     reader = csv.DictReader(io.StringIO(text, newline=""))
-    missing = [c for c in REQUIRED_COLUMNS if c not in (reader.fieldnames or [])]
+    try:
+        header = reader.fieldnames or []
+    except csv.Error as exc:                      # e.g. a header cell larger than the csv limit
+        raise AdapterError(f"Accounting CSV header cannot be read: {exc}") from exc
+    missing = [c for c in REQUIRED_COLUMNS if c not in header]
     if missing:
         raise AdapterError(f"Accounting CSV is missing column(s): {', '.join(missing)}")
 
     result = ImportResult(source="ACCOUNTING")
     valid_rows = []
 
-    for row in reader:
+    while True:
+        try:
+            row = next(reader)
+        except StopIteration:
+            break
+        except csv.Error as exc:                  # e.g. a field larger than the csv limit (131072)
+            raise AdapterError(f"Accounting CSV cannot be read near line {reader.line_num}: {exc}") from exc
+
         result.total_rows += 1
         row_ref = f"line {reader.line_num}"  # line number in the file; the header is line 1
         raw = {k: v for k, v in row.items() if k is not None}

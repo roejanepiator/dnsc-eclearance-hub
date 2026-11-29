@@ -13,12 +13,17 @@ OFFICES = ("LIBRARY", "ACCOUNTING", "STUDENT_AFFAIRS")
 
 # --------------------------------------------------------------------------- helpers
 def current_term(conn):
-    """The term whose balance counts: the latest clearance period, else the term of the newest import."""
+    """The term whose balance counts.
+
+    1. The latest row of clearance_periods (the API dev's deadline service owns that table).
+    2. Until a period exists: the term that most Accounting rows carry. This stops one odd row
+       in a newer file from changing the term for every student.
+    """
     row = conn.execute("SELECT term FROM clearance_periods ORDER BY period_id DESC LIMIT 1").fetchone()
     if row:
         return row[0]
     row = conn.execute(
-        "SELECT term FROM accounting_records ORDER BY import_id DESC, term DESC LIMIT 1").fetchone()
+        "SELECT term FROM accounting_records GROUP BY term ORDER BY COUNT(*) DESC, term DESC LIMIT 1").fetchone()
     return row[0] if row else None
 
 
