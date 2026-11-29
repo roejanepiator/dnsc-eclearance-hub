@@ -57,7 +57,7 @@ def verify_manifest(data, manifest_bytes, key, expected_source):
     body = json.dumps({k: v for k, v in m.items() if k != "signature"},
                       sort_keys=True, separators=(",", ":")).encode()
     expected = hmac.new(key_bytes, body, hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(expected, m["signature"]):
+    if not hmac.compare_digest(expected.encode(), m["signature"].encode()):  # bytes: accepts any text
         raise ManifestError("SIGNATURE_INVALID", "Manifest signature is invalid")
 
     # 2. The file must be exactly what was signed.
