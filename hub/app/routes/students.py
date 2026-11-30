@@ -12,9 +12,9 @@ registrar = RegistrarClient()
 
 
 def mask_id(sid: str) -> str:
-    if not sid or len(sid) < 8:
+    if not sid or len(sid) < 9:
         return sid
-    return sid[:4] + "-***" + sid[-4:]
+    return sid[:5] + "-***" + sid[-4:]
 
 
 @router.get("")
