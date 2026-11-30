@@ -159,10 +159,12 @@ def save_clearance_result(result: ClearanceResult, academic_term: str):
     cursor = conn.cursor()
     try:
         cursor.execute('''
-            INSERT OR REPLACE INTO clearance 
-            (student_id, academic_term, status)
-            VALUES (?, ?, ?)
-        ''', (result.student_id, academic_term, result.status))
+            INSERT OR REPLACE INTO clearance_status
+            (student_id, office_code, status, source, updated_at)
+            VALUES (?, ?, ?, 'AUTO', ?)
+        ''', (result.student_id, 'OVERALL', result.status, datetime.now().isoformat()))
         conn.commit()
+    except Exception as e:
+        print(f"Warning: could not save to clearance_status - {e}")
     finally:
         conn.close()
