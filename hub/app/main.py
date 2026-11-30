@@ -1,5 +1,7 @@
+from pathlib import Path                                   # NEW
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse   # NEW: RedirectResponse
+from fastapi.staticfiles import StaticFiles                # NEW
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from .routes import students, clearance
@@ -7,6 +9,8 @@ from .db import init_db
 
 
 app = FastAPI(title="DNSC e-Clearance Hub")
+
+CLIENT_DIR = Path(__file__).resolve().parent.parent / "client"   # NEW
 
 
 @app.on_event("startup")
@@ -20,6 +24,18 @@ def startup():
 
 app.include_router(students.router, prefix="/students", tags=["Students"])
 app.include_router(clearance.router, prefix="/clearance", tags=["Clearance"])
+
+
+# ─────────────────────────────────────────────
+# 🖥️ Front end (serves the client/ folder)
+# ─────────────────────────────────────────────
+
+app.mount("/client", StaticFiles(directory=CLIENT_DIR, html=True), name="client")   # NEW
+
+
+@app.get("/", include_in_schema=False)                     # NEW
+def home():                                                # NEW
+    return RedirectResponse("/client/index.html")          # NEW
 
 
 @app.get("/health", tags=["System"])
