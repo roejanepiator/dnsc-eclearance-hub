@@ -11,6 +11,7 @@ from pathlib import Path
 
 from ..clearance import OFFICES, recompute
 from ..exports import write_hold_summaries
+from .reconcile import reconcile
 from .service import ImportBlocked, import_file
 
 MANILA = timezone(timedelta(hours=8))
@@ -109,6 +110,8 @@ def run_drop_folder(conn, drop_dir, archive_dir, log_dir, reports_dir, key,
         if result["status"] == "ACCEPTED":
             log.info(f"{path.name}: ACCEPTED rows accepted={result['accepted_rows']} "
                      f"rejected={result['rejected_rows']}")
+            for reject in result["rejects"]:                  # every rejected row, with its reason (R9)
+                log.info(f"{path.name}: reject {reject['row_ref']} {','.join(reject['reasons'])}")
             _archive(path, Path(archive_dir) / day, log)
         else:
             log.error(f"{path.name}: REJECTED reason={result['reject_reason']} (IMPORT_REJECTED)")
@@ -127,6 +130,17 @@ def run_drop_folder(conn, drop_dir, archive_dir, log_dir, reports_dir, key,
         reports = write_hold_summaries(conn, reports_dir, day)
     holds, overall = _count_holds(conn)
 
+    count_check = None
+    if blocked is None:                                   # Stage 4: re-check the import counts
+        count_check = reconcile(conn, archive_dir=archive_dir, ignore_run_id=run_id)
+        for check in count_check["checks"]:
+            if check["status"] == "FAIL":
+                log.error(f"count check FAIL: {check['check']} - {check['detail']}")
+            elif check["status"] == "WARN":
+                log.info(f"count check WARN: {check['check']} - {check['detail']}")
+        log.info(f"count check: {'OK' if count_check['ok'] else 'FAILED'} "
+                 f"({count_check['problems']} problems, {count_check['warnings']} warnings)")
+
     accepted = [f for f in files if f["status"] == "ACCEPTED"]
     rejected = [f for f in files if f["status"] == "REJECTED"]
     if blocked or errors:
@@ -143,6 +157,8 @@ def run_drop_folder(conn, drop_dir, archive_dir, log_dir, reports_dir, key,
         "rows_rejected": sum(f["rejected_rows"] for f in files),
         "holds_by_office": holds, "overall": overall,
         "hold_summary_files": [path.name for path, _ in reports.values()], "log": log.path.name,
+        "count_check": None if count_check is None else {
+            "ok": count_check["ok"], "problems": count_check["problems"], "warnings": count_check["warnings"]},
     }
     with conn:
         conn.execute("UPDATE job_runs SET finished_at = ?, status = ?, summary_json = ? WHERE run_id = ?",
