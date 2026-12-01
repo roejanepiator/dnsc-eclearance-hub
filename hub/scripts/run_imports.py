@@ -19,6 +19,7 @@ from pathlib import Path
 HUB = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HUB))
 
+from app.importers.reconcile import format_report, reconcile   # noqa: E402
 from app.importers.runner import MANILA, run_drop_folder   # noqa: E402
 
 NEEDED_TABLES = ("students", "import_files", "import_rejects", "library_records", "accounting_records",
@@ -46,6 +47,10 @@ def print_summary(summary):
     holds = summary["holds_by_office"]
     print("HOLD by office: " + "  ".join(f"{k}={v}" for k, v in holds.items()))
     print(f"Overall: CLEARED={summary['overall']['CLEARED']}  HOLD={summary['overall']['HOLD']}")
+    check = summary.get("count_check")
+    if check is not None:
+        print(f"Count check: {'OK' if check['ok'] else 'FAILED'} "
+              f"({check['problems']} problems, {check['warnings']} warnings)")
     print(f"Log file: {summary['log']}   HOLD summaries: {len(summary['hold_summary_files'])} files")
 
 
@@ -109,6 +114,8 @@ def main():
     parser.add_argument("--db", type=Path, default=None, help="default: the Hub database (app/db.py)")
     parser.add_argument("--key", choices=("starter", "signing"), default="starter",
                         help="starter = STARTER_HMAC_KEY (instructor's sample files); signing = HMAC_SIGNING_KEY")
+    parser.add_argument("--reconcile", action="store_true",
+                        help="only re-check the import counts against the database (read-only)")
     parser.add_argument("--demo", action="store_true", help="practice run in hub/demo_run/ (nothing real is moved)")
     args = parser.parse_args()
 
@@ -132,10 +139,16 @@ def main():
         print("The database does not have the agreed tables yet: " + ", ".join(missing))
         print("Ask the API dev to make app/db.py load db/schema.sql (see the Stage 3 guide).")
         return 2
+    if args.reconcile:
+        report = reconcile(conn, archive_dir=args.archive)
+        conn.close()
+        print(format_report(report))
+        return 0 if report["ok"] else 1
     summary = run_drop_folder(conn, args.drop, args.archive, args.logs, args.reports, key, echo=False)
     conn.close()
     print_summary(summary)
-    return 0 if summary["status"] == "SUCCESS" else 1
+    counts_ok = summary["count_check"] is None or summary["count_check"]["ok"]
+    return 0 if summary["status"] == "SUCCESS" and counts_ok else 1
 
 
 if __name__ == "__main__":
