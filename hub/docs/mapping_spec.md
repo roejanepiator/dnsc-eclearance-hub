@@ -11,9 +11,9 @@ The rules in the last column are enforced by the `students` table checks in `db/
 | Source field | Target field | Transformation | Reject condition |
 |---|---|---|---|
 | `student_id` | `students.student_id` | none | not `NNNN-NNNNN` |
-| `last_name`, `first_name` | `last_name`, `first_name` | none | empty |
+| `last_name`, `first_name` | `last_name`, `first_name` | none | missing (`NOT NULL`) |
 | `middle_initial` | `middle_initial` | none | none (optional) |
-| `program_code` | `program_code` | none | empty |
+| `program_code` | `program_code` | none | missing (`NOT NULL`) |
 | `program_name` | `program_name` | none | none (optional) |
 | `year_level` | `year_level` | none | not 1-6 |
 | `email` | `email` | none | none (optional) |
@@ -46,14 +46,14 @@ The export date comes from the signed manifest (`created_at`).
 |---|---|---|---|
 | `StudentNo` | `student_id` | trim | `BAD_STUDENT_NO`; `NOT_IN_REGISTRAR` |
 | `Name` | (ignored) | Registrar is the source of truth | none |
-| `Term` | `term` | trim | not validated (no reject code exists) |
+| `Term` | `term` | trim | not `1S`, `2S` or `SUM` + space + `YYYY-YYYY` -> `BAD_TERM` |
 | `Assessed`, `Paid`, `Balance` | `assessed`, `paid`, `balance` | remove thousands commas, pesos -> centavos | not money -> `BAD_AMOUNT`; negative -> `NEGATIVE_AMOUNT` |
 | `LastPaymentDate` | `last_payment_date` | ISO date; empty -> NULL | impossible date -> `BAD_DATE`; after export date -> `FUTURE_DATE` |
 
 ## 4. Rules that apply to both files
 
 1. A file that cannot be read (broken XML, not UTF-8, missing CSV column, oversized CSV field) is rejected whole (`AdapterError`).
-2. A row is checked in this order: student number, Registrar lookup, name, program, date, amounts. All problems are recorded in `reasons`; the first one is the `reason_code`.
+2. A row is checked in this order. Library: student number, Registrar lookup, name, program, date, amounts. Accounting: student number, Registrar lookup, amounts, date, term (`BAD_TERM` is last). All problems are recorded in `reasons`; the first one is the `reason_code`.
 3. Duplicates are resolved after validation (decision 5): one valid row is kept; identical valid rows -> first kept, others `DUPLICATE`; valid rows that disagree -> all `DATA_CONFLICT`.
 4. Every input row ends in exactly one place: accepted or rejected (`total = accepted + rejected`).
 
@@ -80,14 +80,14 @@ A file is rejected whole, nothing is read, and one `REJECTED` row is logged.
 
 | Code | When |
 |---|---|
-| `BAD_MANIFEST` | manifest missing, not JSON, fields missing, wrong source or bad `created_at` |
+| `BAD_MANIFEST` | manifest missing, not JSON, fields missing, wrong source, bad created_at, or the signed file name differs from the real file name |
 | `SIGNATURE_INVALID` | HMAC signature does not match (wrong key, edited manifest, non-text signature) |
 | `HASH_MISMATCH` | file bytes differ from the signed SHA-256 (tampered file) |
 | `REPLAY` | the manifest nonce was already accepted |
 | `UNREADABLE_FILE` | broken XML, not UTF-8, missing CSV column or oversized CSV field |
 | `RECORD_COUNT_MISMATCH` | rows found differ from the signed `record_count` |
 
-Order of checks: signature, hash, source, replay, parse, record count.
+Order of checks: signature, hash, file name, source, replay, parse, record count.
 
 ## 7. How accepted rows are saved and turned into clearance
 

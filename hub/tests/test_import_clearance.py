@@ -55,8 +55,8 @@ def sign(fields, key=TEST_KEY):
     return {**fields, "signature": hmac.new(key.encode(), body, hashlib.sha256).hexdigest()}
 
 
-def manifest_for(data, source="library", count=1, nonce="n-1", key=TEST_KEY):
-    return sign({"file": "x", "source": source, "sha256": hashlib.sha256(data).hexdigest(),
+def manifest_for(data, source="library", count=1, nonce="n-1", key=TEST_KEY, name="x"):
+    return sign({"file": name, "source": source, "sha256": hashlib.sha256(data).hexdigest(),
                  "record_count": count, "created_at": "2026-11-27T22:00:00+08:00", "nonce": nonce}, key)
 
 
@@ -64,7 +64,7 @@ def write_signed(folder, name, data, source, count, nonce, key=TEST_KEY):
     path = Path(folder) / name
     path.write_bytes(data)
     (Path(folder) / (name + ".manifest.json")).write_text(
-        json.dumps(manifest_for(data, source.lower(), count, nonce, key)), encoding="utf-8")
+        json.dumps(manifest_for(data, source.lower(), count, nonce, key, name)), encoding="utf-8")
     return path
 
 

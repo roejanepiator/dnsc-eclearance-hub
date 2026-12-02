@@ -68,7 +68,7 @@ def import_file(conn, path, source, key, now=None):
 
     # 1. Manifest first (R14): signature, then hash.
     try:
-        manifest = verify_manifest(data, manifest_path.read_bytes(), key, source)
+        manifest = verify_manifest(data, manifest_path.read_bytes(), key, source, filename=path.name)
     except ManifestError as exc:
         return _log_rejected_file(conn, source, path.name, sha256, exc.code, now)
 
