@@ -49,3 +49,23 @@ def test_one_odd_term_row_does_not_change_the_current_term():
     assert current_term(conn) == "1S 2026-2027"
     overall = Counter(r[0] for r in conn.execute("SELECT overall_status FROM clearance_overall"))
     assert overall == Counter({"HOLD": 29, "CLEARED": 11})   # nothing changed for anyone
+
+
+
+# ---------------------------------------------------------------- final audit fixes
+def test_term_must_match_the_agreed_shape():
+    row = "2023-59928,A,{},1.00,0.00,1.00,\r\n"
+    for bad in ("<script>alert(1)</script>", "ZZZ-BAD", "", "2026-1"):
+        result = parse_accounting_csv((HEADER + row.format(bad)).encode(), {"2023-59928"}, date(2026, 11, 20))
+        assert result.accepted_count == 0 and result.rejects[0]["reason_code"] == "BAD_TERM", bad
+    good = parse_accounting_csv((HEADER + row.format("1S 2026-2027")).encode(), {"2023-59928"}, date(2026, 11, 20))
+    assert good.accepted_count == 1
+
+
+def test_manifest_for_another_file_name_is_rejected():
+    data = b"hello"
+    manifest = json.dumps(manifest_for(data, name="library_export_A.xml")).encode()
+    with pytest.raises(ManifestError) as err:
+        verify_manifest(data, manifest, TEST_KEY, "LIBRARY", filename="library_export_B.xml")
+    assert err.value.code == "BAD_MANIFEST"
+    verify_manifest(data, manifest, TEST_KEY, "LIBRARY", filename="library_export_A.xml")   # same name: fine

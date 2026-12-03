@@ -10,6 +10,7 @@ from decimal import Decimal
 
 # Allow-lists (R11): a value is accepted only if it matches one of these exact shapes.
 STUDENT_ID_RE = re.compile(r"[0-9]{4}-[0-9]{5}")             # 2023-59928
+TERM_RE = re.compile(r"(?:1S|2S|SUM) [0-9]{4}-[0-9]{4}")             # 1S 2026-2027
 _MONEY_RE = re.compile(r"-?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{1,2})?")  # 10,450.50
 _COUNT_RE = re.compile(r"-?[0-9]+")                           # 0, 1, 2 ...
 _US_DATE_RE = re.compile(r"[0-9]{2}/[0-9]{2}/[0-9]{4}")       # MM/DD/YYYY (Library)

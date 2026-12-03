@@ -32,13 +32,14 @@ class Manifest:
     export_date: date    # the date part of created_at
 
 
-def verify_manifest(data, manifest_bytes, key, expected_source):
+def verify_manifest(data, manifest_bytes, key, expected_source, filename=None):
     """Check a data file against its manifest. Returns a Manifest or raises ManifestError.
 
     data            raw bytes of the data file (the SAME bytes the adapter will parse)
     manifest_bytes  raw bytes of the .manifest.json file
     key             the HMAC key (str or bytes)
     expected_source "LIBRARY" or "ACCOUNTING"
+    filename        optional: the real name of the data file; if given, it must equal the signed "file" field
     Error codes: BAD_MANIFEST, SIGNATURE_INVALID, HASH_MISMATCH.
     """
     try:
@@ -64,6 +65,10 @@ def verify_manifest(data, manifest_bytes, key, expected_source):
     if hashlib.sha256(data).hexdigest() != m["sha256"]:
         raise ManifestError("HASH_MISMATCH", "File was altered after signing (SHA-256 mismatch)")
 
+    # 2b. The manifest must belong to THIS file (its signed "file" field is the file's name).
+    if filename is not None and m["file"] != filename:
+        raise ManifestError("BAD_MANIFEST", f"Manifest is for {m['file']!r}, but the file is {filename!r}")
+    
     # 3. Right kind of file, and a readable creation time.
     if m["source"].strip().upper() != expected_source:
         raise ManifestError("BAD_MANIFEST", f"Manifest says source={m['source']!r}, expected {expected_source}")
