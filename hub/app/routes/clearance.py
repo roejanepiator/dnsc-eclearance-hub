@@ -24,10 +24,7 @@ class ClearanceEvaluateRequest(BaseModel):
 # ─────────────────────────────────────────────
 @router.post("")
 def post_clearance(data: ClearanceEvaluateRequest):
-    """
-    Set clearance status for one office → automatically recalculates OVERALL.
-    If ANY office = HOLD → OVERALL becomes HOLD (cannot be overridden).
-    """
+    
     with get_db() as conn:
         # Validate office code
         valid_office = conn.execute(
@@ -73,10 +70,7 @@ def post_clearance(data: ClearanceEvaluateRequest):
 # ─────────────────────────────────────────────
 @router.post("/summary")
 def post_clearance_summary(program: Optional[str] = None):
-    """
-    Return clearance counts: total, cleared, hold, no_record.
-    Optionally filter by program code via query param.
-    """
+    
     with get_db() as conn:
         counts = clearance_summary(conn, program=program)
         return {
