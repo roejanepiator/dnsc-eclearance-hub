@@ -154,15 +154,24 @@ def save_student(student: StudentCreate) -> tuple[bool, str]:
 # ✅ CLEARANCE OPERATIONS
 # ─────────────────────────────────────────────
 def save_clearance_result(result: ClearanceResult, academic_term: str):
-    """Save clearance check result"""
+    """Save clearance check result — includes academic_term per schema"""
     conn = get_db_connection()
     cursor = conn.cursor()
+    now = datetime.now().isoformat()
     try:
         cursor.execute('''
             INSERT OR REPLACE INTO clearance_status
-            (student_id, office_code, status, source, updated_at)
-            VALUES (?, ?, ?, 'AUTO', ?)
-        ''', (result.student_id, 'OVERALL', result.status, datetime.now().isoformat()))
+            (student_id, office_code, academic_term, status, reason, source,
+             updated_by, created_at, updated_at)
+            VALUES (?, 'OVERALL', ?, ?, NULL, 'AUTO', NULL,
+                    COALESCE(
+                        (SELECT created_at FROM clearance_status
+                         WHERE student_id = ? AND office_code = 'OVERALL' AND academic_term = ?),
+                        ?
+                    ),
+                    ?)
+        ''', (result.student_id, academic_term, result.status,
+              result.student_id, academic_term, now, now))
         conn.commit()
     except Exception as e:
         print(f"Warning: could not save to clearance_status - {e}")
