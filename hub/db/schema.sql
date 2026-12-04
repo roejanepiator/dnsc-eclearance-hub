@@ -127,21 +127,29 @@ CREATE TABLE affairs_records (
 CREATE TABLE clearance_status (
     student_id   TEXT NOT NULL REFERENCES students(student_id),
     office_code  TEXT NOT NULL REFERENCES offices(code),
+    academic_term TEXT NOT NULL,
     status       TEXT NOT NULL CHECK (status IN ('CLEARED','HOLD')),
     reason       TEXT,                              -- e.g. UNPAID_FINES, BALANCE_DUE, NO_RECORD, ON_LOA
     source       TEXT NOT NULL CHECK (source IN ('AUTO','MANUAL')),
     updated_by   INTEGER REFERENCES users(user_id), -- NULL when AUTO
+    created_at   TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at   TEXT NOT NULL,
-    PRIMARY KEY (student_id, office_code)
+    PRIMARY KEY (student_id, office_code, academic_term)
 );
 
 -- Overall = CLEARED only when every office is CLEARED
 CREATE VIEW clearance_overall AS
 SELECT s.student_id,
-       CASE WHEN (SELECT COUNT(*) FROM clearance_status c
-                  WHERE c.student_id = s.student_id AND c.status = 'CLEARED') =
-                 (SELECT COUNT(*) FROM offices)
-            THEN 'CLEARED' ELSE 'HOLD' END AS overall_status
+        COALESCE(
+            CASE WHEN (
+                SELECT COUNT(*) 
+                FROM clearance_status c
+                WHERE c.student_id = s.student_id 
+                  AND c.status = 'CLEARED'
+                  AND c.academic_term = (SELECT term FROM clearance_periods ORDER BY period_id DESC LIMIT 1)
+                  ) = (SELECT COUNT(*) FROM offices)
+                  THEN 'CLEARED' ELSE 'HOLD' END,
+             'HOLD') AS overall_status
 FROM students s;
 
 -- ---------------------------------------------------------------
