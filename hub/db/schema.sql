@@ -122,37 +122,11 @@ CREATE TABLE affairs_records (
 );
 
 -- ---------------------------------------------------------------
--- Clearance status (R3 / feature 3)
+-- Clearance periods (R6)                                           -- ◀ CHANGED: moved above the view
 -- ---------------------------------------------------------------
-CREATE TABLE clearance_status (
-    student_id   TEXT NOT NULL REFERENCES students(student_id),
-    office_code  TEXT NOT NULL REFERENCES offices(code),
-    status       TEXT NOT NULL CHECK (status IN ('CLEARED','HOLD')),
-    reason       TEXT,                              -- e.g. UNPAID_FINES, BALANCE_DUE, NO_RECORD, ON_LOA
-    source       TEXT NOT NULL CHECK (source IN ('AUTO','MANUAL')),
-    updated_by   INTEGER REFERENCES users(user_id), -- NULL when AUTO
-    updated_at   TEXT NOT NULL,
-    PRIMARY KEY (student_id, office_code)
-);
-
--- Overall = CLEARED only when every office is CLEARED
-CREATE VIEW clearance_overall AS
-SELECT s.student_id,
-       CASE WHEN (SELECT COUNT(*) FROM clearance_status c
-                  WHERE c.student_id = s.student_id AND c.status = 'CLEARED') =
-                 (SELECT COUNT(*) FROM offices)
-            THEN 'CLEARED' ELSE 'HOLD' END AS overall_status
-FROM students s;
-
--- ---------------------------------------------------------------
--- Deadline service (R6)
--- ---------------------------------------------------------------
-CREATE TABLE holidays (
-    holiday_date TEXT PRIMARY KEY,
-    name         TEXT NOT NULL,
-    fetched_at   TEXT NOT NULL
-);
-
+-- Defines active academic terms. The clearance_overall view resolves
+-- the "current" term via the most recent period_id. Must exist (and
+-- have at least one row) for the view to ever return CLEARED.
 CREATE TABLE clearance_periods (
     period_id        INTEGER PRIMARY KEY AUTOINCREMENT,
     term             TEXT NOT NULL UNIQUE,
@@ -160,6 +134,46 @@ CREATE TABLE clearance_periods (
     nominal_deadline TEXT NOT NULL,                 -- before adjusting for holidays/weekends
     final_deadline   TEXT NOT NULL,                 -- after skipping PH holidays
     computed_at      TEXT NOT NULL
+);
+
+-- ---------------------------------------------------------------
+-- Clearance status (R3 / feature 3)
+-- ---------------------------------------------------------------
+CREATE TABLE clearance_status (
+    student_id   TEXT NOT NULL REFERENCES students(student_id),
+    office_code  TEXT NOT NULL REFERENCES offices(code),
+    academic_term TEXT NOT NULL,
+    status       TEXT NOT NULL CHECK (status IN ('CLEARED','HOLD')),
+    reason       TEXT,                              -- e.g. UNPAID_FINES, BALANCE_DUE, NO_RECORD, ON_LOA
+    source       TEXT NOT NULL CHECK (source IN ('AUTO','MANUAL')),
+    updated_by   INTEGER REFERENCES users(user_id), -- NULL when AUTO
+    created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at   TEXT NOT NULL,
+    PRIMARY KEY (student_id, office_code, academic_term)
+);
+
+-- Overall = CLEARED only when every office is CLEARED
+CREATE VIEW clearance_overall AS
+SELECT s.student_id,
+        COALESCE(
+            CASE WHEN (
+                SELECT COUNT(*) 
+                FROM clearance_status c
+                WHERE c.student_id = s.student_id 
+                  AND c.status = 'CLEARED'
+                  AND c.academic_term = (SELECT term FROM clearance_periods ORDER BY period_id DESC LIMIT 1)
+                  ) = (SELECT COUNT(*) FROM offices)
+                  THEN 'CLEARED' ELSE 'HOLD' END,
+             'HOLD') AS overall_status
+FROM students s;
+
+-- ---------------------------------------------------------------
+-- Deadline service (R6) — holidays                             -- ◀ CHANGED: clearance_periods moved out
+-- ---------------------------------------------------------------
+CREATE TABLE holidays (
+    holiday_date TEXT PRIMARY KEY,
+    name         TEXT NOT NULL,
+    fetched_at   TEXT NOT NULL
 );
 
 -- ---------------------------------------------------------------
@@ -230,3 +244,8 @@ INSERT INTO program_crosswalk (source, source_code, registrar_code) VALUES
     ('LIBRARY','BSCRIM','CRIM'),
     ('LIBRARY','BSIT','IT'),
     ('LIBRARY','BSIS','IS');
+
+-- Default active term so clearance_overall resolves on a fresh DB. -- ◀ CHANGED: added
+-- Keep this in sync with CURRENT_TERM in hub/app/clearance.py until Task 4 (config).
+INSERT INTO clearance_periods (term, start_date, nominal_deadline, final_deadline, computed_at)
+VALUES ('2026-2027', '2026-06-01', '2026-06-30', '2026-06-30', datetime('now'));
