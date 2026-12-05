@@ -122,6 +122,21 @@ CREATE TABLE affairs_records (
 );
 
 -- ---------------------------------------------------------------
+-- Clearance periods (R6)                                           -- ◀ CHANGED: moved above the view
+-- ---------------------------------------------------------------
+-- Defines active academic terms. The clearance_overall view resolves
+-- the "current" term via the most recent period_id. Must exist (and
+-- have at least one row) for the view to ever return CLEARED.
+CREATE TABLE clearance_periods (
+    period_id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    term             TEXT NOT NULL UNIQUE,
+    start_date       TEXT NOT NULL,
+    nominal_deadline TEXT NOT NULL,                 -- before adjusting for holidays/weekends
+    final_deadline   TEXT NOT NULL,                 -- after skipping PH holidays
+    computed_at      TEXT NOT NULL
+);
+
+-- ---------------------------------------------------------------
 -- Clearance status (R3 / feature 3)
 -- ---------------------------------------------------------------
 CREATE TABLE clearance_status (
@@ -153,21 +168,12 @@ SELECT s.student_id,
 FROM students s;
 
 -- ---------------------------------------------------------------
--- Deadline service (R6)
+-- Deadline service (R6) — holidays                             -- ◀ CHANGED: clearance_periods moved out
 -- ---------------------------------------------------------------
 CREATE TABLE holidays (
     holiday_date TEXT PRIMARY KEY,
     name         TEXT NOT NULL,
     fetched_at   TEXT NOT NULL
-);
-
-CREATE TABLE clearance_periods (
-    period_id        INTEGER PRIMARY KEY AUTOINCREMENT,
-    term             TEXT NOT NULL UNIQUE,
-    start_date       TEXT NOT NULL,
-    nominal_deadline TEXT NOT NULL,                 -- before adjusting for holidays/weekends
-    final_deadline   TEXT NOT NULL,                 -- after skipping PH holidays
-    computed_at      TEXT NOT NULL
 );
 
 -- ---------------------------------------------------------------
@@ -238,3 +244,8 @@ INSERT INTO program_crosswalk (source, source_code, registrar_code) VALUES
     ('LIBRARY','BSCRIM','CRIM'),
     ('LIBRARY','BSIT','IT'),
     ('LIBRARY','BSIS','IS');
+
+-- Default active term so clearance_overall resolves on a fresh DB. -- ◀ CHANGED: added
+-- Keep this in sync with CURRENT_TERM in hub/app/clearance.py until Task 4 (config).
+INSERT INTO clearance_periods (term, start_date, nominal_deadline, final_deadline, computed_at)
+VALUES ('2026-2027', '2026-06-01', '2026-06-30', '2026-06-30', datetime('now'));

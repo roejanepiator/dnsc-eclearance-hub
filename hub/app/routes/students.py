@@ -1,8 +1,8 @@
 from fastapi import APIRouter, HTTPException, Query
 from typing import List
-from ..schemas import StudentCreate, StudentResponse, ImportResult, ClearanceResult
-from ..db import get_db, save_student, save_clearance_result
-from ..clearance import evaluate_clearance
+
+from ..schemas import StudentCreate, ImportResult
+from ..db import get_db, save_student
 from ..registrar_client import registrar, RegistrarError
 
 router = APIRouter()
@@ -14,7 +14,7 @@ def mask_id(sid: str) -> str:
     return sid[:5] + "-***" + sid[-4:]
 
 
-# ✅ GET /students — NOW reads from LOCAL database
+# ✅ GET /students — reads from LOCAL database
 @router.get("")
 def list_students(page: int = Query(1, ge=1), size: int = Query(20, ge=1, le=50)):
     with get_db() as conn:
@@ -27,21 +27,19 @@ def list_students(page: int = Query(1, ge=1), size: int = Query(20, ge=1, le=50)
             ORDER BY last_name, first_name
             LIMIT ? OFFSET ?
         """, (size, offset)).fetchall()
-        
+
         masked = []
         for s in students:
             s_dict = dict(s)
             s_dict["student_id"] = mask_id(s_dict["student_id"])
             masked.append(s_dict)
-        
-        has_next = (offset + size) < total
-        
+
         return {
             "page": page,
             "size": size,
             "total": total,
-            "has_next": has_next,
-            "data": masked
+            "has_next": (offset + size) < total,
+            "data": masked,
         }
 
 
@@ -54,7 +52,7 @@ def get_one_student(student_id: str):
         ).fetchone()
         if local:
             return dict(local)
-    
+
     try:
         student = registrar.get_student(student_id)
     except RegistrarError as e:
@@ -64,14 +62,12 @@ def get_one_student(student_id: str):
     return student
 
 
-# ✅ POST /students — keeps your existing logic, just cleaner
+# ✅ POST /students — bulk import from Registrar sync.
+# Clearance is NOT computed here; offices set status via POST /api/v1/clearance.
 @router.post("", status_code=201, response_model=ImportResult)
 def import_students(students: List[StudentCreate]):
-    results: List[ClearanceResult] = []
-    errors: List[str] = []
     saved_count = 0
-    cleared_count = 0
-    hold_count = 0
+    errors: List[str] = []
 
     for student in students:
         success, msg = save_student(student)
@@ -80,28 +76,12 @@ def import_students(students: List[StudentCreate]):
             continue
         saved_count += 1
 
-        reasons = evaluate_clearance(student)
-        status = "CLEARED" if not reasons else "HOLD"
-        if status == "CLEARED":
-            cleared_count += 1
-        else:
-            hold_count += 1
-
-        clearance_result = ClearanceResult(
-            student_id=student.student_id,
-            status=status,
-            reasons=reasons
-        )
-        results.append(clearance_result)
-
-        save_clearance_result(clearance_result, student.academic_term)
-
     return ImportResult(
         total_received=len(students),
         saved_count=saved_count,
         rejected_count=len(students) - saved_count,
-        cleared_count=cleared_count,
-        hold_count=hold_count,
+        cleared_count=0,
+        hold_count=0,
         errors=errors,
-        clearance_results=results
+        clearance_results=[],
     )
