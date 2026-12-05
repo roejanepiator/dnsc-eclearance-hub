@@ -41,7 +41,8 @@ def _log_rejected_file(conn, source, filename, sha256, code, now, manifest=None)
              manifest.created_at if manifest else now, manifest.record_count if manifest else 0,
              code, now))
     return {"import_id": cur.lastrowid, "source": source, "filename": filename, "status": "REJECTED",
-            "reject_reason": code, "accepted_rows": 0, "rejected_rows": 0, "replaced_manual": []}
+            "reject_reason": code, "accepted_rows": 0, "rejected_rows": 0, "replaced_manual": [],
+            "rejects": []}
 
 
 def import_file(conn, path, source, key, now=None):
@@ -67,7 +68,7 @@ def import_file(conn, path, source, key, now=None):
 
     # 1. Manifest first (R14): signature, then hash.
     try:
-        manifest = verify_manifest(data, manifest_path.read_bytes(), key, source)
+        manifest = verify_manifest(data, manifest_path.read_bytes(), key, source, filename=path.name)
     except ManifestError as exc:
         return _log_rejected_file(conn, source, path.name, sha256, exc.code, now)
 
@@ -124,7 +125,9 @@ def import_file(conn, path, source, key, now=None):
 
     return {"import_id": import_id, "source": source, "filename": path.name, "status": "ACCEPTED",
             "reject_reason": None, "accepted_rows": saved, "rejected_rows": len(rejects),
-            "replaced_manual": replaced}
+            "replaced_manual": replaced,
+            "rejects": [{"row_ref": r["row_ref"], "reason_code": r["reason_code"], "reasons": r["reasons"]}
+                        for r in rejects]}
 
 
 def _save_library(conn, r, import_id, changed):

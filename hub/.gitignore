@@ -30,6 +30,7 @@ rejected/
 reports/
 exports/
 slips/
+demo_run/
 
 # --- Rater evidence (personal data under RA 10173; submit via PDF, not Git) ---
 evidence/

@@ -28,6 +28,18 @@ different keys from the team. If a key leaks, tell the Lead.
 - **Hub** (port 8000): `uvicorn app.main:app --reload --port 8000`, then open http://127.0.0.1:8000/docs
 - **Tests:** `python -m pytest`
 
+## Run the importer (Data)
+The importer reads signed files from `hub/drop_folder/`, saves the good rows, logs every rejected row,
+archives the files and writes a HOLD summary per office. Run these from inside `hub/`:
+- **Practice run** (safe, copies the starter files into `demo_run/<time>/`): `python scripts/run_imports.py --demo`
+- **Real run** on the Hub database: `python scripts/run_imports.py`. It MOVES processed files into `archive/`
+  (rejected ones into `archive/rejected/`). Never run it on the tracked `drop_folder/`; use `--drop <folder>`.
+- **Re-check the import counts only** (read-only): `python scripts/run_imports.py --reconcile`
+- **Schedule it** with Windows Task Scheduler, daily 10:30 PM: program = your `python.exe`,
+  arguments = the full path of `hub\scripts\run_imports.py`.
+- Keys used: `STARTER_HMAC_KEY` (the instructor's sample files) or `HMAC_SIGNING_KEY` (`--key signing`).
+- Output folders (never committed): `archive/`, `logs/`, `reports/`, `demo_run/`.
+
 A browser visit to the mock shows `401`: that is normal, the key must be sent as an `X-API-Key` header.
 
 ## What is where (inside `hub/`)

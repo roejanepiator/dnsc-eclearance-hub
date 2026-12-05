@@ -10,6 +10,7 @@ import io
 
 from .common import (
     STUDENT_ID_RE,
+    TERM_RE,
     AdapterError,
     ImportResult,
     add_reason,
@@ -93,6 +94,11 @@ def parse_accounting_csv(data, registrar_ids, export_date):
                 add_reason(reasons, "FUTURE_DATE")
             else:
                 last_payment = parsed.isoformat()
+
+        # 4. Term: only the agreed shape, for example "1S 2026-2027" (R11 allow-list). Checked last so
+        #    the first reject code of every older problem stays the same.
+        if not TERM_RE.fullmatch(_cell(row, "Term") or ""):
+            add_reason(reasons, "BAD_TERM")
 
         if reasons:
             result.rejects.append(make_reject(row_ref, reasons, student_no if id_ok else None, raw))
