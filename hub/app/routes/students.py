@@ -1,5 +1,5 @@
 from fastapi import APIRouter, HTTPException, Query
-from typing import List
+from typing import List, Optional
 
 from ..schemas import StudentCreate, ImportResult
 from ..db import get_db, save_student
@@ -7,52 +7,56 @@ from ..registrar_client import registrar, RegistrarError
 
 router = APIRouter()
 
-
 def mask_id(sid: str) -> str:
     if not sid or len(sid) < 9:
         return sid
     return sid[:5] + "-***" + sid[-4:]
 
-
-# ✅ GET /students — reads from LOCAL database
 @router.get("")
-def list_students(page: int = Query(1, ge=1), size: int = Query(20, ge=1, le=50)):
+def list_students(page: int = Query(1, ge=1), size: int = Query(20, ge=1, le=50), overall: Optional[str] = None):
     with get_db() as conn:
-        total = conn.execute("SELECT COUNT(*) as count FROM students").fetchone()["count"]
+        base_query = """
+            SELECT s.student_id, s.last_name, s.first_name, s.program_code, 
+                   COALESCE(c.overall_status, 'HOLD') as overall
+            FROM students s
+            LEFT JOIN clearance_overall c ON s.student_id = c.student_id
+        """
+        
+        params = []
+        if overall:
+            base_query += " WHERE COALESCE(c.overall_status, 'HOLD') = ?"
+            params.append(overall)
+            
+        base_query += " ORDER BY s.last_name, s.first_name LIMIT ? OFFSET ?"
+        
         offset = (page - 1) * size
-        students = conn.execute("""
-            SELECT student_id, last_name, first_name, program_code,
-                   program_name, year_level, status, synced_at
-            FROM students
-            ORDER BY last_name, first_name
-            LIMIT ? OFFSET ?
-        """, (size, offset)).fetchall()
-
-        masked = []
+        params.extend([size, offset])
+        
+        students = conn.execute(base_query, tuple(params)).fetchall()
+        
+        data = []
         for s in students:
-            s_dict = dict(s)
-            s_dict["student_id"] = mask_id(s_dict["student_id"])
-            masked.append(s_dict)
-
+            data.append({
+                "name": f"{s['last_name']}, {s['first_name']}",
+                "student_id": mask_id(s['student_id']),
+                "program_code": s['program_code'],
+                "overall": s['overall']
+            })
+            
+        total = conn.execute("SELECT COUNT(*) as count FROM students").fetchone()["count"]
+        
         return {
-            "page": page,
-            "size": size,
-            "total": total,
-            "has_next": (offset + size) < total,
-            "data": masked,
+            "page": page, "size": size, "total": total, "has_next": (offset + size) < total,
+            "data": data
         }
 
-
-# ✅ GET /students/{id} — checks LOCAL first, Registrar only as backup
 @router.get("/{student_id}")
 def get_one_student(student_id: str):
     with get_db() as conn:
-        local = conn.execute(
-            "SELECT * FROM students WHERE student_id = ?", (student_id,)
-        ).fetchone()
+        local = conn.execute("SELECT * FROM students WHERE student_id = ?", (student_id,)).fetchone()
         if local:
             return dict(local)
-
+    
     try:
         student = registrar.get_student(student_id)
     except RegistrarError as e:
@@ -61,9 +65,6 @@ def get_one_student(student_id: str):
         raise HTTPException(status_code=404, detail="student not found")
     return student
 
-
-# ✅ POST /students — bulk import from Registrar sync.
-# Clearance is NOT computed here; offices set status via POST /api/v1/clearance.
 @router.post("", status_code=201, response_model=ImportResult)
 def import_students(students: List[StudentCreate]):
     saved_count = 0
@@ -77,11 +78,6 @@ def import_students(students: List[StudentCreate]):
         saved_count += 1
 
     return ImportResult(
-        total_received=len(students),
-        saved_count=saved_count,
-        rejected_count=len(students) - saved_count,
-        cleared_count=0,
-        hold_count=0,
-        errors=errors,
-        clearance_results=[],
+        total_received=len(students), saved_count=saved_count, rejected_count=len(students) - saved_count,
+        cleared_count=0, hold_count=0, errors=errors, clearance_results=[],
     )

@@ -4,13 +4,14 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
-
+from .routes import students, clearance, auth, affairs
 # 1. Import all routers here (removed the duplicate line)
 from .routes import students, clearance, auth
 from .db import init_db
 
 # 2. Create the app FIRST
 app = FastAPI(title="DNSC e-Clearance Hub")
+app.include_router(affairs.router)
 
 CLIENT_DIR = Path(__file__).resolve().parent.parent / "client"
 

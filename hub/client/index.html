@@ -27,7 +27,24 @@
 <script src="js/api.js"></script><script src="js/ui.js"></script>
 <script>
 $('#show').onclick=()=>{const p=$('#p'),s=p.type==='password';p.type=s?'text':'password';$('#show').textContent=s?'Hide':'Show'};
-$('#f').onsubmit=async ev=>{ev.preventDefault();$('#err').textContent='';try{const r=await api('POST','/auth/login',{username:$('#u').value,password:$('#p').value});S.token=r.access_token;location={student:'student.html',staff:'staff.html',admin:'admin.html'}[r.user.role]}catch(e){$('#err').textContent=e.status===429?'Too many attempts. Try again later.':e.message}};
+$('#f').onsubmit=async ev=>{
+    ev.preventDefault();
+    $('#err').textContent='';
+    try {
+        // 1. Call the backend
+        const r=await api('POST','/auth/login',{username:$('#u').value,password:$('#p').value});
+        
+        // 2. Save BOTH token and role to sessionStorage
+        S.token=r.access_token;
+        S.role=r.user.role; 
+        
+        // 3. Redirect using window.location.href
+        window.location.href={student:'student.html',staff:'staff.html',admin:'admin.html'}[r.user.role];
+        
+    } catch(e) {
+        $('#err').textContent = e.status === 429 ? 'Too many attempts.' : (e.message || 'Login failed');
+    }
+};
 </script>
 </body>
 </html>
