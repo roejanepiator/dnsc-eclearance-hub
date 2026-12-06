@@ -1,21 +1,23 @@
-from pathlib import Path                                   # NEW
+from contextlib import asynccontextmanager                 # NEW
+from pathlib import Path
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, RedirectResponse   # NEW: RedirectResponse
-from fastapi.staticfiles import StaticFiles                # NEW
+from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from .routes import students, clearance, auth, slips, reports, audit
 from .db import init_db
 
 
-app = FastAPI(title="DNSC e-Clearance Hub")
+@asynccontextmanager                                       # NEW
+async def lifespan(app: FastAPI):                          # NEW
+    init_db()  # ✅ Creates tables on first run (was the startup handler)
+    yield
 
-CLIENT_DIR = Path(__file__).resolve().parent.parent / "client"   # NEW
 
+app = FastAPI(title="DNSC e-Clearance Hub", lifespan=lifespan)   # CHANGED: added lifespan
 
-@app.on_event("startup")
-def startup():
-    init_db()  # ✅ Creates tables on first run
+CLIENT_DIR = Path(__file__).resolve().parent.parent / "client"
 
 
 # ─────────────────────────────────────────────
@@ -35,12 +37,12 @@ app.include_router(audit.router)
 # 🖥️ Front end (serves the client/ folder)
 # ─────────────────────────────────────────────
 
-app.mount("/client", StaticFiles(directory=CLIENT_DIR, html=True), name="client")   # NEW
+app.mount("/client", StaticFiles(directory=CLIENT_DIR, html=True), name="client")
 
 
-@app.get("/", include_in_schema=False)                     # NEW
-def home():                                                # NEW
-    return RedirectResponse("/client/index.html")          # NEW
+@app.get("/", include_in_schema=False)
+def home():
+    return RedirectResponse("/client/index.html")
 
 
 @app.get("/health", tags=["System"])
@@ -78,4 +80,4 @@ async def validation_exception_handler(request: Request, exc):
     return JSONResponse(
         status_code=422,
         content={"detail": errors}
-    )
+    )
