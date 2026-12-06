@@ -3,7 +3,7 @@ from pydantic import BaseModel
 from typing import Optional
 
 from ..db import get_db
-from ..clearance import evaluate_clearance, clearance_summary
+from ..clearance import evaluate_clearance, clearance_summary, get_clearance # <-- Added get_clearance here
 
 router = APIRouter(prefix="/api/v1/clearance", tags=["Clearance"])
 
@@ -98,4 +98,28 @@ def post_clearance_summary(data: ClearanceSummaryRequest):
             "cleared": counts["cleared"],
             "hold": counts["hold"],
             "no_record": counts["no_record"],
+        }
+
+# ─────────────────────────────────────────────
+# 🔹 GET /clearance/{student_id} — Get Single Student Report
+# ─────────────────────────────────────────────
+@router.get("/{student_id}")
+def get_student_clearance(student_id: str):
+    with get_db() as conn:
+        # 1. Check if student exists
+        student = conn.execute(
+            "SELECT student_id FROM students WHERE student_id = ?", (student_id,)
+        ).fetchone()
+        if not student:
+            raise HTTPException(status_code=404, detail=f"Student {student_id} not found")
+
+        # 2. Get the computed clearance report
+        result = get_clearance(conn, student_id)
+        
+        if not result:
+            raise HTTPException(status_code=500, detail="Could not compute clearance")
+            
+        return {
+            "ok": True,
+            "data": result
         }
