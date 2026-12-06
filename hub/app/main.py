@@ -22,8 +22,8 @@ def startup():
 # 📍 API Routes
 # ─────────────────────────────────────────────
 
-app.include_router(students.router, prefix="/students", tags=["Students"])
-app.include_router(clearance.router, prefix="/clearance", tags=["Clearance"])
+app.include_router(students.router, prefix="/api/v1/students", tags=["Students"])
+app.include_router(clearance.router)
 
 
 # ─────────────────────────────────────────────
