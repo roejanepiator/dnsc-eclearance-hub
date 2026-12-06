@@ -248,4 +248,4 @@ INSERT INTO program_crosswalk (source, source_code, registrar_code) VALUES
 -- Default active term so clearance_overall resolves on a fresh DB. -- ◀ CHANGED: added
 -- Keep this in sync with CURRENT_TERM in hub/app/clearance.py until Task 4 (config).
 INSERT INTO clearance_periods (term, start_date, nominal_deadline, final_deadline, computed_at)
-VALUES ('2026-2027', '2026-06-01', '2026-06-30', '2026-06-30', datetime('now'));
+VALUES ('1S 2026-2027', '2026-06-01', '2026-06-30', '2026-06-30', datetime('now'));
