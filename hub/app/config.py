@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     hmac_signing_key: str
     app_secret_key: str
     starter_hmac_key: str
+    public_base_url: str = ""      # optional, e.g. https://clearance.dnsc.edu.ph (used inside slip QR codes)
 
 
 settings = Settings()  # fails at startup with a clear error if a key is missing

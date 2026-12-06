@@ -1,19 +1,17 @@
-from pathlib import Path
+from pathlib import Path                                   # NEW
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, RedirectResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse, RedirectResponse   # NEW: RedirectResponse
+from fastapi.staticfiles import StaticFiles                # NEW
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
-from .routes import students, clearance, auth, affairs
-# 1. Import all routers here (removed the duplicate line)
-from .routes import students, clearance, auth
+from .routes import students, clearance, auth, slips, reports, audit
 from .db import init_db
 
-# 2. Create the app FIRST
-app = FastAPI(title="DNSC e-Clearance Hub")
-app.include_router(affairs.router)
 
-CLIENT_DIR = Path(__file__).resolve().parent.parent / "client"
+app = FastAPI(title="DNSC e-Clearance Hub")
+
+CLIENT_DIR = Path(__file__).resolve().parent.parent / "client"   # NEW
+
 
 @app.on_event("startup")
 def startup():
@@ -21,23 +19,29 @@ def startup():
 
 
 # ─────────────────────────────────────────────
-# 📍 API Routes (Include them AFTER app is created)
+# 📍 API Routes
 # ─────────────────────────────────────────────
 
+# Every router now lives under /api/v1 (the clearance router already carries that prefix itself).
 app.include_router(students.router, prefix="/api/v1/students", tags=["Students"])
 app.include_router(clearance.router)
-app.include_router(auth.router)  # <-- Moved this down here!
+app.include_router(auth.router)
+app.include_router(slips.router)
+app.include_router(reports.router)
+app.include_router(audit.router)
 
 
 # ─────────────────────────────────────────────
 # 🖥️ Front end (serves the client/ folder)
 # ─────────────────────────────────────────────
 
-app.mount("/client", StaticFiles(directory=CLIENT_DIR, html=True), name="client")
+app.mount("/client", StaticFiles(directory=CLIENT_DIR, html=True), name="client")   # NEW
 
-@app.get("/", include_in_schema=False)
-def home():
-    return RedirectResponse("/client/index.html")
+
+@app.get("/", include_in_schema=False)                     # NEW
+def home():                                                # NEW
+    return RedirectResponse("/client/index.html")          # NEW
+
 
 @app.get("/health", tags=["System"])
 def health_check():
@@ -74,4 +78,4 @@ async def validation_exception_handler(request: Request, exc):
     return JSONResponse(
         status_code=422,
         content={"detail": errors}
-    )
+    )
