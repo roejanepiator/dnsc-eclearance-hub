@@ -1,6 +1,7 @@
 import pytest
 import sqlite3
 import app.db
+from pydantic import ValidationError
 from app.schemas import StudentCreate
 
 @pytest.fixture
@@ -34,11 +35,10 @@ def test_save_student_update(mock_db):
     assert msg == "Updated"
 
 def test_save_student_bad_id(mock_db):
-    student = StudentCreate(
-        student_id="bad", last_name="X", first_name="Y",
-        program_code="IT", program_name="BSIT", year_level=2, email="x@example.com",
-        status="ENROLLED", academic_term="2026-2027"
-    )
-    success, msg = app.db.save_student(student)
-    assert success is False
-    assert "CHECK constraint failed" in msg
+    # The schema now rejects a malformed ID before it ever reaches the database.
+    with pytest.raises(ValidationError):
+        StudentCreate(
+            student_id="bad", last_name="X", first_name="Y",
+            program_code="IT", program_name="BSIT", year_level=2, email="x@example.com",
+            status="ENROLLED", academic_term="2026-2027"
+        )
