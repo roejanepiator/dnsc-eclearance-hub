@@ -1,5 +1,5 @@
 // USE_MOCK=true returns sample data from docs/api_contract.md. Set to false when the Hub API is ready.
-const USE_MOCK=true,BASE='/api/v1',S=sessionStorage,OFF=['LIBRARY','ACCOUNTING','STUDENT_AFFAIRS'];
+const USE_MOCK=false,BASE='/api/v1',S=sessionStorage,OFF=['LIBRARY','ACCOUNTING','STUDENT_AFFAIRS'];
 const DEF={LIBRARY:{status:'HOLD',reason:'UNPAID_FINES'},ACCOUNTING:{status:'CLEARED',reason:null},STUDENT_AFFAIRS:{status:'CLEARED',reason:null}};
 const U={student:{user_id:1,username:'student',role:'student',office:null,student_id:'2023-59928',display_name:'Rhea B. Morales'},
 staff:{user_id:2,username:'staff',role:'staff',office:'LIBRARY',student_id:null,display_name:'Library Staff'},
