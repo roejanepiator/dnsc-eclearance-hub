@@ -1,7 +1,8 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from typing import Optional
-
+from ..holidays_client import fetch_and_save_holidays, compute_deadline_for_period
+from datetime import datetime
 from ..db import get_db
 from ..clearance import evaluate_clearance, clearance_summary, get_clearance # <-- Added get_clearance here
 
@@ -122,4 +123,42 @@ def get_student_clearance(student_id: str):
         return {
             "ok": True,
             "data": result
+        }
+
+    # ─────────────────────────────────────────────
+# 🔹 POST /clearance/sync-holidays — Fetch PH Holidays
+# ─────────────────────────────────────────────
+@router.post("/sync-holidays")
+def sync_holidays(year: int = datetime.now().year):
+    success = fetch_and_save_holidays(year)
+    if not success:
+        raise HTTPException(status_code=500, detail="Failed to fetch holidays from API")
+    return {"ok": True, "message": f"Successfully synced holidays for {year}"}
+
+
+# ─────────────────────────────────────────────
+# 🔹 POST /clearance/compute-deadline — Calculate Deadline
+# ─────────────────────────────────────────────
+@router.post("/compute-deadline")
+def compute_deadline():
+    with get_db() as conn:
+        # Get the latest active clearance period
+        period = conn.execute(
+            "SELECT period_id, term, nominal_deadline FROM clearance_periods ORDER BY period_id DESC LIMIT 1"
+        ).fetchone()
+        
+        if not period:
+            raise HTTPException(status_code=404, detail="No clearance period found")
+            
+        final_deadline = compute_deadline_for_period(conn, period["period_id"])
+        
+        if not final_deadline:
+            raise HTTPException(status_code=500, detail="Could not compute deadline")
+            
+        return {
+            "ok": True, 
+            "term": period["term"],
+            "nominal_deadline": period["nominal_deadline"],
+            "final_deadline": final_deadline,
+            "message": "Deadline computed and saved successfully"
         }
