@@ -1,12 +1,143 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>My clearance · DNSC e-Clearance</title><link rel="stylesheet" href="css/styles.css"><script>try{document.documentElement.dataset.theme=localStorage.theme||"light"}catch(e){}</script></head><body>
-<div id="bar" class="bar"></div>
-<main id="app"></main><div id="toast" hidden role="status"></div>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>My clearance · DNSC e-Clearance</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap">
+<link rel="stylesheet" href="css/styles.css">
+<script>try{document.documentElement.dataset.theme=localStorage.theme||"light"}catch(e){}</script>
 <script src="js/api.js"></script><script src="js/ui.js"></script>
+<link rel="expect" href="#app-ready" blocking="render">
+</head>
+<body>
+<main id="app"></main>
 <script>
-(async()=>{const u=await guard(['student']);if(!u)return;const app=$('#app');app.replaceChildren(h('div',{class:'sk'}),h('div',{class:'sk'}),h('div',{class:'sk'}));
-try{const [c,d]=await Promise.all([api('GET','/clearance/'+u.student_id),api('GET','/deadline')]);const ok=c.overall==='CLEARED',n=c.offices.filter(o=>o.status!=='CLEARED').length;
-app.replaceChildren(h('div',{class:'card hero '+(ok?'ok':'hold')},h('p',{class:'muted'},'Hi, '+u.display_name),h('h1',{},ok?'You are cleared':n+(n>1?' offices':' office')+' to clear'),badge(c.overall),h('p',{class:'muted'},'Deadline: '+d.final_deadline)),
-...c.offices.map(o=>h('div',{class:'card'},h('div',{class:'row'},h('b',{},office(o.office)),badge(o.status)),o.reason?h('p',{},REASON[o.reason]||o.reason):'',h('p',{class:'muted'},'Updated '+fmt(o.updated_at)))),
-h('div',{class:'card',id:'slip'},h('button',{class:'btn',disabled:!ok,onclick:slip},'Get my clearance slip'),ok?'':h('p',{class:'muted'},'Available once every office is cleared.')))}catch(e){app.replaceChildren(h('div',{class:'card'},e.message))}
-async function slip(){try{const s=await api('POST','/clearance/'+u.student_id+'/slip');$('#slip').replaceChildren(h('h2',{},'Clearance slip'),s.qr_png_base64?h('img',{src:'data:image/png;base64,'+s.qr_png_base64,alt:'QR code of your clearance slip',style:'width:100%;max-width:280px'}):h('p',{class:'muted'},'The QR image appears when the API is connected.'),h('p',{class:'muted'},'Issued '+fmt(s.issued_at)+' · expires '+fmt(s.expires_at)),/^https?:/.test(s.verify_url)?h('a',{href:s.verify_url},'Open verify link'):'')}catch(e){toast(e.message)}}})();
-</script></body></html>
+(async()=>{
+const u=await guard(['student']);if(!u)return;const app=$('#app');
+// The page title is drawn immediately; only the data below it loads (and shows a skeleton if it takes long)
+const body=h('div',{},h('div',{class:'sk'}),h('div',{class:'sk'}),h('div',{class:'sk'}));
+app.replaceChildren(pageHead('My clearance','My clearance','Check your clearance status for each office and the submission deadline.'),body);
+
+// progress ring (static SVG string, no user data)
+const ringSvg=(done,total)=>{const C=2*Math.PI*46,p=total?done/total:0;
+  return new DOMParser().parseFromString('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" aria-hidden="true"><circle cx="54" cy="54" r="46" fill="none" stroke="rgba(255,255,255,.22)" stroke-width="9"/><circle cx="54" cy="54" r="46" fill="none" stroke="#C8A02B" stroke-width="9" stroke-linecap="round" stroke-dasharray="'+(C*p).toFixed(1)+' '+C.toFixed(1)+'"/></svg>','image/svg+xml').documentElement};
+
+try{
+  const [c,d]=await Promise.all([api('GET','/clearance/'+u.student_id),api('GET','/deadline')]);
+  const total=c.offices.length,done=c.offices.filter(o=>o.status==='CLEARED').length,ok=c.overall==='CLEARED',n=total-done;
+
+  const slipCard=h('section',{class:'card slip',id:'slip'},
+    h('h2',{},icon('qr'),'Clearance slip'),
+    h('p',{class:'muted'},ok?'All offices have cleared you. Generate your signed clearance slip. Any office can verify its QR code.':'Your slip becomes available once all offices have cleared you.'),
+    h('button',{class:'btn',type:'button',disabled:!ok,onclick:()=>confirmAction({title:'Generate clearance slip',message:'Do you want to generate your clearance slip now? It carries a signed QR code that offices can verify.',confirmText:'Generate slip',tone:'ok',run:makeSlip})},icon('qr'),'Get my clearance slip'));
+
+  async function makeSlip(){
+    const s=await api('POST','/clearance/'+u.student_id+'/slip');
+    slipCard.replaceChildren(
+      h('h2',{},icon('qr'),'Your clearance slip'),
+      s.qr_png_base64?h('img',{src:'data:image/png;base64,'+s.qr_png_base64,alt:'QR code of your clearance slip'}):h('p',{class:'muted'},'The QR code image is not available for this slip.'),
+      h('dl',{},h('dt',{},'Issued'),h('dd',{},fmt(s.issued_at)),h('dt',{},'Expires'),h('dd',{},fmt(s.expires_at))),
+      /^https?:/.test(s.verify_url)?h('a',{class:'btn out sm',href:s.verify_url},icon('external'),'Verify this slip'):'');
+    toast('Clearance slip generated','success')}
+
+  const officeCard=o=>h('article',{class:'card lift off'},
+    h('div',{class:'oh'},h('span',{class:'oi'},icon(OFFICE_ICON[o.office]||'file-text')),h('b',{},office(o.office)),badge(o.status)),
+    o.status==='CLEARED'
+      ?h('div',{class:'done'},icon('check-circle'),h('span',{},'No requirements pending at this office.'))
+      :h('div',{class:'todo'},icon('alert'),h('div',{},h('b',{},REASON[o.reason]||o.reason||'This office has placed a hold.'),STEP[o.reason]?h('p',{class:'next'},h('b',{},'What to do: '),STEP[o.reason]):'')),
+    o.updated_at?h('p',{class:'upd'},'Last updated: '+fmt(o.updated_at)):'');
+
+  fill(body,
+    h('section',{class:'card hero '+(ok?'ok':'hold'),'aria-label':'Overall clearance status'},
+      h('div',{class:'ring'},ringSvg(done,total),h('div',{class:'t'},h('div',{},done+'/'+total,h('small',{},'offices cleared')))),
+      h('div',{class:'hero-t'},
+        h('p',{class:'muted',style:'margin:0'},'Welcome, '+nameOf(u)),
+        h('h2',{},ok?'You are cleared':n+(n>1?' offices':' office')+' still on hold'),
+        badge(c.overall),
+        h('div',{class:'row',style:'justify-content:flex-start;gap:8px'},
+          h('span',{class:'chip'},icon('calendar'),'Deadline: '+fmtDay(d.final_deadline)),
+          u.student_id?h('span',{class:'chip'},icon('user'),'Student ID: '+u.student_id):''))),
+    total?h('div',{class:'grid g3'},...c.offices.map(officeCard)):h('div',{class:'card empty'},icon('inbox'),h('p',{},'No office records are available yet.')),
+    slipCard)
+}catch(e){
+  fill(body,
+    h('div',{class:'card empty'},icon('alert'),h('h2',{style:'justify-content:center'},'Unable to load your clearance'),h('p',{},e.message),
+      h('button',{class:'btn sec',type:'button',onclick:()=>location.reload()},icon('refresh'),'Try again')))}
+})();
+</script>
+<span id="app-ready" hidden></span>
+</body>
+</html><!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>My clearance · DNSC e-Clearance</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap">
+<link rel="stylesheet" href="css/styles.css">
+<script>try{document.documentElement.dataset.theme=localStorage.theme||"light"}catch(e){}</script>
+<script src="js/api.js"></script><script src="js/ui.js"></script>
+<link rel="expect" href="#app-ready" blocking="render">
+</head>
+<body>
+<main id="app"></main>
+<script>
+(async()=>{
+const u=await guard(['student']);if(!u)return;const app=$('#app');
+// The page title is drawn immediately; only the data below it loads (and shows a skeleton if it takes long)
+const body=h('div',{},h('div',{class:'sk'}),h('div',{class:'sk'}),h('div',{class:'sk'}));
+app.replaceChildren(pageHead('My clearance','My clearance','Check your clearance status for each office and the submission deadline.'),body);
+
+// progress ring (static SVG string, no user data)
+const ringSvg=(done,total)=>{const C=2*Math.PI*46,p=total?done/total:0;
+  return new DOMParser().parseFromString('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" aria-hidden="true"><circle cx="54" cy="54" r="46" fill="none" stroke="rgba(255,255,255,.22)" stroke-width="9"/><circle cx="54" cy="54" r="46" fill="none" stroke="#C8A02B" stroke-width="9" stroke-linecap="round" stroke-dasharray="'+(C*p).toFixed(1)+' '+C.toFixed(1)+'"/></svg>','image/svg+xml').documentElement};
+
+try{
+  const [c,d]=await Promise.all([api('GET','/clearance/'+u.student_id),api('GET','/deadline')]);
+  const total=c.offices.length,done=c.offices.filter(o=>o.status==='CLEARED').length,ok=c.overall==='CLEARED',n=total-done;
+
+  const slipCard=h('section',{class:'card slip',id:'slip'},
+    h('h2',{},icon('qr'),'Clearance slip'),
+    h('p',{class:'muted'},ok?'All offices have cleared you. Generate your signed clearance slip. Any office can verify its QR code.':'Your slip becomes available once all offices have cleared you.'),
+    h('button',{class:'btn',type:'button',disabled:!ok,onclick:()=>confirmAction({title:'Generate clearance slip',message:'Do you want to generate your clearance slip now? It carries a signed QR code that offices can verify.',confirmText:'Generate slip',tone:'ok',run:makeSlip})},icon('qr'),'Get my clearance slip'));
+
+  async function makeSlip(){
+    const s=await api('POST','/clearance/'+u.student_id+'/slip');
+    slipCard.replaceChildren(
+      h('h2',{},icon('qr'),'Your clearance slip'),
+      s.qr_png_base64?h('img',{src:'data:image/png;base64,'+s.qr_png_base64,alt:'QR code of your clearance slip'}):h('p',{class:'muted'},'The QR code image is not available for this slip.'),
+      h('dl',{},h('dt',{},'Issued'),h('dd',{},fmt(s.issued_at)),h('dt',{},'Expires'),h('dd',{},fmt(s.expires_at))),
+      /^https?:/.test(s.verify_url)?h('a',{class:'btn out sm',href:s.verify_url},icon('external'),'Verify this slip'):'');
+    toast('Clearance slip generated','success')}
+
+  const officeCard=o=>h('article',{class:'card lift off'},
+    h('div',{class:'oh'},h('span',{class:'oi'},icon(OFFICE_ICON[o.office]||'file-text')),h('b',{},office(o.office)),badge(o.status)),
+    o.status==='CLEARED'
+      ?h('div',{class:'done'},icon('check-circle'),h('span',{},'No requirements pending at this office.'))
+      :h('div',{class:'todo'},icon('alert'),h('div',{},h('b',{},REASON[o.reason]||o.reason||'This office has placed a hold.'),STEP[o.reason]?h('p',{class:'next'},h('b',{},'What to do: '),STEP[o.reason]):'')),
+    o.updated_at?h('p',{class:'upd'},'Last updated: '+fmt(o.updated_at)):'');
+
+  fill(body,
+    h('section',{class:'card hero '+(ok?'ok':'hold'),'aria-label':'Overall clearance status'},
+      h('div',{class:'ring'},ringSvg(done,total),h('div',{class:'t'},h('div',{},done+'/'+total,h('small',{},'offices cleared')))),
+      h('div',{class:'hero-t'},
+        h('p',{class:'muted',style:'margin:0'},'Welcome, '+nameOf(u)),
+        h('h2',{},ok?'You are cleared':n+(n>1?' offices':' office')+' still on hold'),
+        badge(c.overall),
+        h('div',{class:'row',style:'justify-content:flex-start;gap:8px'},
+          h('span',{class:'chip'},icon('calendar'),'Deadline: '+fmtDay(d.final_deadline)),
+          u.student_id?h('span',{class:'chip'},icon('user'),'Student ID: '+u.student_id):''))),
+    total?h('div',{class:'grid g3'},...c.offices.map(officeCard)):h('div',{class:'card empty'},icon('inbox'),h('p',{},'No office records are available yet.')),
+    slipCard)
+}catch(e){
+  fill(body,
+    h('div',{class:'card empty'},icon('alert'),h('h2',{style:'justify-content:center'},'Unable to load your clearance'),h('p',{},e.message),
+      h('button',{class:'btn sec',type:'button',onclick:()=>location.reload()},icon('refresh'),'Try again')))}
+})();
+</script>
+<span id="app-ready" hidden></span>
+</body>
+</html>

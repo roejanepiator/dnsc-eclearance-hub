@@ -1,9 +1,30 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Verify slip · DNSC e-Clearance</title><link rel="stylesheet" href="css/styles.css"><script>try{document.documentElement.dataset.theme=localStorage.theme||"light"}catch(e){}</script></head><body>
-<div class="bar"><b>DNSC e-Clearance · Slip check</b><span data-themebtn></span></div>
-<main id="app"></main><div id="toast" hidden role="status"></div>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Verify slip · DNSC e-Clearance</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap">
+<link rel="stylesheet" href="css/styles.css">
+<script>try{document.documentElement.dataset.theme=localStorage.theme||"light"}catch(e){}</script>
 <script src="js/api.js"></script><script src="js/ui.js"></script>
+<link rel="expect" href="#app-ready" blocking="render">
+</head>
+<body>
+<header class="vbar"><span class="mark" aria-hidden="true">DNSC</span><b>Clearance slip verification</b><span class="tools" data-themebtn></span></header>
+<main class="vmain" id="app"></main>
 <script>
-(async()=>{const id=new URLSearchParams(location.search).get('slip'),m=$('#app');
-try{const r=await api('GET','/slips/'+encodeURIComponent(id)+'/verify');m.replaceChildren(h('div',{class:'card hero '+(r.valid?'ok':'hold')},h('h1',{},r.valid?'✓ Valid clearance slip':'✕ Not valid'),r.valid?h('p',{},'Student '+r.student_id+' · '+r.overall):h('p',{},'Reason: '+(r.reason||'unknown')),r.valid?h('p',{class:'muted'},'Issued '+fmt(r.issued_at)+' · expires '+fmt(r.expires_at)):''))}
-catch(e){m.replaceChildren(h('div',{class:'card hero hold'},h('h1',{},'✕ Not found'),h('p',{},e.message)))}})();
-</script></body></html>
+mountThemeBtns();
+(async()=>{const id=new URLSearchParams(location.search).get('slip'),m=$('#app'),
+WHY={SIGNATURE_MISMATCH:'The slip was changed or is not genuine.',EXPIRED:'The slip has expired.',REVOKED:'The slip was cancelled.'};
+const bad=(title,text)=>m.replaceChildren(h('section',{class:'card vres bad'},h('div',{class:'big'},icon('x-circle')),h('h1',{},title),h('p',{},text)));
+if(!id){bad('No slip to check','Open this page from the link or QR code on a clearance slip.');return}
+try{const r=await api('GET','/slips/'+encodeURIComponent(id)+'/verify');
+m.replaceChildren(h('section',{class:'card vres '+(r.valid?'ok':'bad')},h('div',{class:'big'},icon(r.valid?'check-circle':'x-circle')),h('h1',{style:'margin-bottom:12px'},r.valid?'Valid clearance slip':'Slip is not valid'),
+r.valid?h('div',{},h('p',{},'Student ID: '+r.student_id),h('p',{},badge(r.overall)),h('p',{class:'muted'},'Issued: '+fmt(r.issued_at)),h('p',{class:'muted'},'Expires: '+fmt(r.expires_at))):h('p',{},'Reason: '+(WHY[r.reason]||r.reason||'Unknown'))))}
+catch(e){bad('Slip not found',e.message)}})();
+</script>
+<span id="app-ready" hidden></span>
+</body>
+</html>
