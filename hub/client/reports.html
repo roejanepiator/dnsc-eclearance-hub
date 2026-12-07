@@ -1,8 +1,48 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Reports · DNSC e-Clearance</title><link rel="stylesheet" href="css/styles.css"><script>try{document.documentElement.dataset.theme=localStorage.theme||"light"}catch(e){}</script></head><body>
-<div id="bar" class="bar"></div>
-<main id="app"></main><div id="toast" hidden role="status"></div>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Reports · DNSC e-Clearance</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap">
+<link rel="stylesheet" href="css/styles.css">
+<script>try{document.documentElement.dataset.theme=localStorage.theme||"light"}catch(e){}</script>
 <script src="js/api.js"></script><script src="js/ui.js"></script>
+<link rel="expect" href="#app-ready" blocking="render">
+</head>
+<body>
+<main id="app"></main>
 <script>
-(async()=>{const u=await guard(['staff','admin']);if(!u)return;const f=h('select',{'aria-label':'Format'},...['csv','json','xml'].map(x=>h('option',{value:x},x.toUpperCase())));
-$('#app').replaceChildren(h('div',{class:'card'},h('h2',{},'Clearance report'),h('p',{class:'muted'},'Student IDs are masked in every export.'),h('div',{class:'row'},f,h('button',{class:'btn',onclick:async()=>{try{const b=await api('GET','/reports/clearance?format='+f.value,null,true),a=h('a',{href:URL.createObjectURL(b),download:'clearance.'+f.value});document.body.append(a);a.click();a.remove();toast('Export ready')}catch(e){toast(e.message)}}},'Export'))))})();
-</script></body></html>
+(async()=>{
+const u=await guard(['staff','admin']);if(!u)return;
+
+/* File format choice: three cards that work like radio buttons (keyboard: arrow keys). */
+const FORMATS=[['csv','CSV','Excel compatible','sheet'],['json','JSON','For other systems','braces'],['xml','XML','For other systems','code']];
+let format='csv';
+const tiles=FORMATS.map(([v,t,sub,ic])=>{
+  const input=h('input',{type:'radio',name:'fmt',value:v,checked:v===format});
+  const tile=h('label',{class:'fmt'+(v===format?' on':'')},input,h('span',{class:'fi'},icon(ic)),h('span',{class:'ft'},h('b',{},t),h('small',{},sub)),h('span',{class:'tick','aria-hidden':'true'},icon('check')));
+  input.onchange=()=>{format=v;tiles.forEach(x=>x.classList.toggle('on',x===tile))};
+  return tile});
+
+const go=h('button',{class:'btn',type:'button',onclick:()=>busy(go,async()=>{
+  try{const b=await api('GET','/reports/clearance?format='+format,null,true),url=URL.createObjectURL(b),
+      a=h('a',{href:url,download:'clearance_report.'+format});
+    document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    toast('Report exported','success')}
+  catch(e){toast(e.message,'error')}})},icon('download'),'Export report');
+
+$('#app').replaceChildren(
+  pageHead('Reports','Reports','Download the clearance report for the Registrar in the format you need.'),
+  h('section',{class:'card rcard'},
+    h('div',{class:'rhead'},h('span',{class:'ri'},icon('file-text')),h('div',{},h('h2',{},'Clearance report'),h('p',{},'The report lists every student with the status of each office.'))),
+    h('div',{class:'rbody'},
+      h('fieldset',{class:'fmts'},h('legend',{},'File format'),...tiles),
+      h('p',{class:'fmsg'},'Select the file format you need.')),
+    h('div',{class:'rfoot'},privacyNote('Student IDs are masked in all exported reports.'),go)))
+})();
+</script>
+<span id="app-ready" hidden></span>
+</body>
+</html>

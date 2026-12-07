@@ -1,10 +1,70 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>My profile · DNSC e-Clearance</title><link rel="stylesheet" href="css/styles.css"><script>try{document.documentElement.dataset.theme=localStorage.theme||"light"}catch(e){}</script></head><body>
-<div id="bar" class="bar"></div>
-<main id="app"></main><div id="toast" hidden role="status"></div>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>My profile · DNSC e-Clearance</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap">
+<link rel="stylesheet" href="css/styles.css">
+<script>try{document.documentElement.dataset.theme=localStorage.theme||"light"}catch(e){}</script>
 <script src="js/api.js"></script><script src="js/ui.js"></script>
+<link rel="expect" href="#app-ready" blocking="render">
+</head>
+<body>
+<main id="app"></main>
 <script>
-(async()=>{const u=await guard(['student','staff','admin']);if(!u)return;
-const rows=[['Username',u.username],['Role',u.role],u.office?['Office',office(u.office)]:null,u.student_id?['Student ID',u.student_id]:null,['Session','Signed in for 30 minutes']].filter(Boolean);
-$('#app').replaceChildren(h('div',{class:'card'},h('div',{class:'brand'},h('div',{class:'mark','aria-hidden':'true'},initials(u.display_name)),h('div',{},h('b',{},u.display_name),h('span',{},u.role+(u.office?' · '+office(u.office):'')))),...rows.map(([k,v])=>h('div',{class:'row'},h('span',{class:'muted'},k),h('span',{},v)))),
-h('div',{class:'card'},h('h2',{},'Privacy'),h('p',{class:'muted'},'Your data is handled under the Data Privacy Act (RA 10173). Only the information needed for clearance is shown here.')))})();
-</script></body></html>
+(async()=>{
+const u=await guard(['student','staff','admin']);if(!u)return;
+const app=$('#app');
+
+/* ---- Account information: only data the Hub really gives us (GET /auth/me and the login reply) ---- */
+const signOutAt=S.exp?new Date(+S.exp).toLocaleTimeString('en-PH',{hour:'numeric',minute:'2-digit'}):null;
+const rows=[
+  u.display_name?['Full name',u.display_name]:null,
+  ['Username',u.username],
+  ['Role',roleName(u.role)],
+  u.role==='staff'&&u.office?['Office',office(u.office)]:null,
+  u.role==='admin'?['Office access','All offices']:null,
+  u.student_id?['Student ID',u.student_id]:null,
+  signOutAt?['Signed in until',signOutAt]:null].filter(Boolean);
+
+const account=h('section',{class:'card'},
+  h('div',{class:'pcard'},h('span',{class:'av','aria-hidden':'true'},initials(nameOf(u))),
+    h('div',{class:'who'},h('h2',{},nameOf(u)),h('span',{class:'rtag'},roleLabel(u)))),
+  h('h3',{style:'margin-bottom:4px'},'Account information'),
+  h('dl',{class:'dl'},...rows.flatMap(([k,v])=>[h('dt',{},k),h('dd',{},v)])),
+  privacyNote('Your data is handled under the Data Privacy Act (RA 10173). Only the information needed for clearance is shown here.'));
+
+/* ---- Role overview: the same real endpoints the dashboards already use ---- */
+const overview=h('section',{class:'card'},h('div',{class:'sk',style:'margin:0'}));
+const ms=(n,k)=>h('div',{class:'ms'},h('div',{class:'n'},n),h('div',{class:'k'},k));
+
+async function loadOverview(){
+  try{
+    if(u.role==='student'){
+      const [c,d]=await Promise.all([api('GET','/clearance/'+u.student_id),api('GET','/deadline')]),done=c.offices.filter(o=>o.status==='CLEARED').length;
+      fill(overview,h('h2',{},icon('shield-check'),'Clearance summary'),
+        h('div',{class:'mstats'},ms(done+' of '+c.offices.length,'Offices cleared'),ms(badge(c.overall),'Overall status'),ms(fmtDay(d.final_deadline),'Deadline')),
+        h('div',{class:'pactions'},h('a',{class:'btn sec',href:'student.html'},icon('shield-check'),'View my clearance')))}
+    else{
+      const s=await api('GET','/clearance/summary');
+      const kids=[h('h2',{},icon('clipboard'),'Clearance overview'),
+        h('div',{class:'mstats'},ms(s.total_students,'Total students'),ms(s.cleared,'Cleared'),ms(s.hold,'On hold')),
+        h('ul',{class:'plist'},
+          h('li',{},icon('info'),h('span',{},u.role==='admin'?'You can review every office and sign off or place holds for any of them.':'You can review all students. Sign-off and hold actions apply to your assigned office only.')),
+          u.role==='admin'?h('li',{},icon('database'),h('span',{},'You can also run imports and review the audit log.')):'')];
+      if(u.role==='admin'){
+        const [imp,chain]=await Promise.allSettled([api('GET','/imports'),api('GET','/audit-log?verify=true')]);
+        if(imp.status==='fulfilled'){const a=imp.value.data.filter(i=>i.status==='ACCEPTED').length,r=imp.value.data.filter(i=>i.status==='REJECTED').length;
+          kids.splice(2,0,h('h3',{style:'margin:0 0 10px'},'Import files'),h('div',{class:'mstats'},ms(a,'Accepted'),ms(r,'Rejected'),chain.status==='fulfilled'?ms(h('span',{class:'badge '+(chain.value.chain_valid?'ok':'bad')},icon(chain.value.chain_valid?'check-circle':'x-circle'),chain.value.chain_valid?'Intact':'Broken'),'Audit chain'):''))}}
+      kids.push(h('div',{class:'pactions'},h('a',{class:'btn sec',href:'staff.html'},icon('clipboard'),'Open Staff desk'),u.role==='admin'?h('a',{class:'btn out',href:'admin.html'},icon('database'),'Open Admin'):''));
+      fill(overview,...kids)}}
+  catch(e){fill(overview,h('h2',{},icon('info'),'Overview'),h('p',{class:'muted'},'Unable to load the overview right now. '+e.message),h('button',{class:'btn sec sm',type:'button',onclick:()=>{overview.replaceChildren(h('div',{class:'sk',style:'margin:0'}));loadOverview()}},icon('refresh'),'Try again'))}}
+
+app.replaceChildren(pageHead('My profile','My profile','View your account details and your current access.'),h('div',{class:'pgrid'},account,overview));
+loadOverview()})();
+</script>
+<span id="app-ready" hidden></span>
+</body>
+</html>

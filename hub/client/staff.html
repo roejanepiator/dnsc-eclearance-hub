@@ -1,20 +1,158 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Staff desk · DNSC e-Clearance</title><link rel="stylesheet" href="css/styles.css"><script>try{document.documentElement.dataset.theme=localStorage.theme||"light"}catch(e){}</script></head><body>
-<div id="bar" class="bar"></div>
-<main id="app"></main><div id="toast" hidden role="status"></div>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Staff desk · DNSC e-Clearance</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap">
+<link rel="stylesheet" href="css/styles.css">
+<script>try{document.documentElement.dataset.theme=localStorage.theme||"light"}catch(e){}</script>
 <script src="js/api.js"></script><script src="js/ui.js"></script>
+<link rel="expect" href="#app-ready" blocking="render">
+</head>
+<body>
+<main id="app"></main>
 <script>
-(async()=>{const u=await guard(['staff','admin']);if(!u)return;let list=[];
-const stats=h('div',{class:'grid'}),q=h('input',{type:'search',placeholder:'Search name or program','aria-label':'Search'}),f=h('select',{'aria-label':'Filter'},...['','CLEARED','HOLD'].map(v=>h('option',{value:v},v||'All statuses'))),tb=h('tbody'),panel=h('div',{class:'card',hidden:true}),id=h('input',{placeholder:'Full student ID, e.g. 2023-59928','aria-label':'Student ID'});
-const draw=()=>{const t=q.value.toLowerCase();tb.replaceChildren(...list.filter(x=>(x.name+x.program_code).toLowerCase().includes(t)).map(x=>h('tr',{},h('td',{},x.name),h('td',{},x.student_id),h('td',{},x.program_code),h('td',{},badge(x.overall)))))};
-const load=async()=>{try{const [s,r]=await Promise.all([api('GET','/clearance/summary'),api('GET','/students?overall='+f.value)]);list=r.data;stats.replaceChildren(...[['Students',s.total_students],['Cleared',s.cleared],['On hold',s.hold]].map(([k,v])=>h('div',{class:'card'},h('div',{class:'muted'},k),h('b',{style:'font-size:28px'},v))));draw()}catch(e){toast(e.message)}};
-async function open(sid){try{const c=await api('GET','/clearance/'+encodeURIComponent(sid)),can=o=>u.role==='admin'||u.office===o;panel.hidden=false;
-panel.replaceChildren(h('div',{class:'row'},h('b',{},sid),badge(c.overall)),...c.offices.map(o=>h('div',{class:'row'},h('span',{},office(o.office)+' ',badge(o.status)),can(o.office)?h('span',{},h('button',{class:'btn alt',onclick:()=>act(sid,o.office,'CLEARED')},'Sign off'),' ',h('button',{class:'btn alt',onclick:()=>act(sid,o.office,'HOLD')},'Place hold')):'')))}catch(e){toast(e.message)}}
-async function act(sid,o,s){let reason=null;if(s==='HOLD'){reason=prompt('Reason for the hold?');if(!reason)return}
-try{await api('PUT','/clearance/'+encodeURIComponent(sid)+'/offices/'+o,{status:s,reason});toast('Saved');open(sid);load()}catch(e){toast(e.message)}}
-const aff=h('div',{class:'card'},h('h2',{},'Add Student Affairs record'),(()=>{const i=h('input',{placeholder:'Student ID','aria-label':'Student ID'}),t=h('select',{'aria-label':'Type'},h('option',{value:'EQUIPMENT'},'Borrowed equipment'),h('option',{value:'ORG_MEMBERSHIP'},'Org membership')),d=h('input',{placeholder:'Description','aria-label':'Description'});
-return h('div',{},h('div',{class:'row'},i,t),h('div',{class:'row'},d,h('button',{class:'btn',onclick:async()=>{try{await api('POST','/affairs/records',{student_id:i.value,record_type:t.value,description:d.value,outstanding:true});toast('Record added');i.value=d.value=''}catch(e){toast(e.message)}}},'Add')))})());
-q.oninput=draw;f.onchange=load;
-$('#app').replaceChildren(stats,h('div',{class:'card'},h('h2',{},'Open a student'),h('div',{class:'row'},id,h('button',{class:'btn',onclick:()=>id.value&&open(id.value.trim())},'Open')),h('p',{class:'muted'},'IDs in the list are masked. Type the full ID to open a record.')),panel,
-u.office==='STUDENT_AFFAIRS'||u.role==='admin'?aff:'',
-h('div',{class:'card'},h('div',{class:'row'},q,f),h('div',{class:'tw'},h('table',{},h('thead',{},h('tr',{},...['Name','ID','Program','Status'].map(x=>h('th',{},x)))),tb))));load()})();
-</script></body></html>
+(async()=>{
+const u=await guard(['staff','admin']);if(!u)return;
+let list=[],page=1;const SIZE=10,IDRE=/^\d{4}-\d{5}$/;
+
+/* ===== 1. Summary cards ===== */
+const stats=h('div',{class:'grid'},h('div',{class:'sk'}));
+
+/* ===== 2. Student lookup (open one record) ===== */
+const idIn=h('input',{placeholder:'e.g. 2023-59928',autocomplete:'off',inputmode:'numeric'});
+const idField=field({label:'Student ID',id:'sid',control:idIn,required:true});
+const panel=h('div',{class:'card',hidden:true});
+
+const save=(sid,o,s,reason)=>api('PUT','/clearance/'+encodeURIComponent(sid)+'/offices/'+o,{status:s,reason});
+const act=(sid,o,s)=>confirmAction(s==='CLEARED'
+  ?{title:'Confirm sign-off',message:'Are you sure you want to sign off '+office(o)+' for student '+sid+'? This action will update their clearance status.',confirmText:'Sign off',tone:'ok',run:()=>save(sid,o,s,null)}
+  :{title:'Confirm hold',message:'Are you sure you want to place a hold at '+office(o)+' for student '+sid+'? Please make sure you have selected the correct student.',confirmText:'Place hold',tone:'warn',danger:true,
+    field:{label:'Reason for the hold',hint:'Write a short, clear reason.',error:'Enter a reason for the hold.'},run:r=>save(sid,o,s,r)})
+  .then(ok=>{if(ok){toast(s==='CLEARED'?'Office signed off':'Hold placed','success');openRecord(sid);load()}});
+
+async function openRecord(sid){
+  try{const c=await api('GET','/clearance/'+encodeURIComponent(sid)),can=o=>u.role==='admin'||u.office===o;
+    panel.hidden=false;
+    panel.replaceChildren(
+      h('div',{class:'row'},h('h2',{style:'margin:0'},icon('user'),sid),badge(c.overall)),
+      h('div',{class:'opanel'},...c.offices.map(o=>h('div',{class:'orow'},
+        h('span',{class:'oi'},icon(OFFICE_ICON[o.office]||'file-text')),
+        h('div',{class:'ot'},h('b',{},office(o.office)),o.reason?h('span',{class:'muted'},REASON[o.reason]||o.reason):''),
+        badge(o.status),
+        can(o.office)?h('div',{class:'acts'},
+          h('button',{class:'btn sec sm',type:'button',disabled:o.status==='CLEARED',onclick:()=>act(sid,o.office,'CLEARED')},'Sign off'),
+          h('button',{class:'btn out sm',type:'button',disabled:o.status==='HOLD',onclick:()=>act(sid,o.office,'HOLD')},'Place hold')):''))));
+    panel.scrollIntoView({behavior:'smooth',block:'nearest'})}
+  catch(e){toast(e.message,'error')}}
+
+const openBtn=h('button',{class:'btn',type:'button',onclick:()=>{const v=idIn.value.trim();idField.clear();
+  if(!IDRE.test(v)){idField.setError('Use the format 2023-59928.');idIn.focus();return}
+  busy(openBtn,()=>openRecord(v))}},icon('search'),'Open record');
+idIn.addEventListener('keydown',e=>{if(e.key==='Enter')openBtn.click()});
+idIn.addEventListener('input',()=>idField.clear());
+
+/* ===== 3. Add Student Affairs record (only Student Affairs staff and admin) ===== */
+const affairs=(()=>{
+  const iIn=h('input',{placeholder:'e.g. 2023-59928',autocomplete:'off',inputmode:'numeric'}),
+        tIn=h('select',{},h('option',{value:'EQUIPMENT'},'Borrowed equipment'),h('option',{value:'ORG_MEMBERSHIP'},'Organization membership')),
+        dIn=h('input',{maxlength:200,placeholder:'e.g. Projector (borrowed 2026-10-02)',autocomplete:'off'});
+  const fId=field({label:'Student ID',id:'a-id',control:iIn,required:true}),
+        fType=field({label:'Record type',id:'a-t',control:tIn,required:true}),
+        fDesc=field({label:'Description',id:'a-d',control:dIn,required:true,hint:'Up to 200 characters.'});
+  [[iIn,fId],[dIn,fDesc]].forEach(([el,f])=>el.addEventListener('input',()=>f.clear()));
+  const add=h('button',{class:'btn',type:'button',onclick:()=>{let bad=false;fId.clear();fDesc.clear();
+    if(!IDRE.test(iIn.value.trim())){fId.setError('Use the format 2023-59928.');bad=true}
+    if(!dIn.value.trim()){fDesc.setError('Enter a short description.');bad=true}
+    if(bad){(fId.el.querySelector('.invalid')||fDesc.el.querySelector('.invalid')).focus();return}
+    const body={student_id:iIn.value.trim(),record_type:tIn.value,description:dIn.value.trim(),outstanding:true};
+    confirmAction({title:'Confirm submission',message:'Are you sure you want to add this record for student '+body.student_id+'? Please review the information before continuing.',confirmText:'Confirm submission',tone:'info',run:()=>api('POST','/affairs/records',body)})
+      .then(ok=>{if(ok){toast('Record added','success');iIn.value=dIn.value='';fId.clear();fDesc.clear()}})}},icon('plus'),'Add record');
+  return h('section',{class:'card'},
+    h('h2',{},icon('users'),'Add Student Affairs record'),
+    h('p',{class:'card-desc'},'Record borrowed equipment or an organization membership for a student.'),
+    h('p',{class:'form-note'},h('span',{class:'req','aria-hidden':'true',style:'margin:0 4px 0 0'},'*'),'Required field'),
+    h('div',{class:'fgrid'},fId.el,fType.el),
+    fDesc.el,
+    h('div',{class:'form-actions'},add))})();
+
+/* ===== 4. Student list: search, filter, SORT, pagination ===== */
+const q=h('input',{type:'search',placeholder:'Search by name or program','aria-label':'Search students by name or program'});
+const statusSel=h('select',{'aria-label':'Filter by status'},...[['','All statuses'],['CLEARED','Cleared'],['HOLD','On hold']].map(([v,t])=>h('option',{value:v},t)));
+const sortState={key:'name',dir:'asc'};   // default: names A to Z
+const kit=sortKit([
+  {key:'name',label:'Name',type:'text'},
+  {key:'student_id',label:'ID',type:'id'},
+  {key:'program_code',label:'Program',type:'text'},
+  {key:'overall',label:'Status',type:'text'}],sortState,()=>{page=1;draw()});
+const tb=h('tbody'),
+  tw=h('div',{class:'tw stk'},h('table',{},kit.thead,tb)),
+  empty=h('div',{class:'empty',hidden:true},icon('inbox'),h('p',{},'No students match your search or filter.')),
+  pager=h('div',{class:'pager'});
+
+const listSk=h('div',{class:'sk',style:'margin:0'});
+const listBox=h('div',{class:'listbox'},listSk,kit.bar,tw,empty,pager);
+tw.hidden=pager.hidden=kit.bar.hidden=true;empty.hidden=true;
+let lastSig='',firstDraw=true;
+
+/* Redraw the list. The box eases to its new height (no jumping), and rows fade in gently only when they really changed. */
+function draw(){
+  const t=q.value.trim().toLowerCase(),
+        found=list.filter(x=>(x.name+' '+x.program_code).toLowerCase().includes(t)),
+        rows=kit.sorted(found),                       // sorted COPY, the loaded list is never changed
+        pages=Math.max(1,Math.ceil(rows.length/SIZE));page=Math.min(page,pages);const s=(page-1)*SIZE,
+        shown=rows.slice(s,s+SIZE),sig=shown.map(x=>x.student_id).join('|')+'#'+rows.length+'#'+page;
+  const paint=()=>{
+    tb.replaceChildren(...shown.map(x=>h('tr',{},
+      h('td',{'data-label':'Name'},x.name),h('td',{'data-label':'ID'},x.student_id),h('td',{'data-label':'Program'},x.program_code),h('td',{'data-label':'Status'},badge(x.overall)))));
+    tw.hidden=kit.bar.hidden=!rows.length;empty.hidden=!!rows.length;pager.hidden=!rows.length;
+    pager.replaceChildren(h('span',{},'Showing '+(s+1)+' to '+Math.min(s+SIZE,rows.length)+' of '+rows.length),
+      h('div',{class:'row'},
+        h('button',{class:'btn out sm',type:'button','aria-label':'Previous page',disabled:page<=1,onclick:()=>{page--;draw()}},icon('chevron-left'),'Previous'),
+        h('span',{},'Page '+page+' of '+pages),
+        h('button',{class:'btn out sm',type:'button','aria-label':'Next page',disabled:page>=pages,onclick:()=>{page++;draw()}},'Next',icon('chevron-right'))))};
+  if(firstDraw){firstDraw=false;listSk.remove();paint();listBox.classList.add('reveal')}
+  else smoothUpdate(listBox,paint,tb,sig!==lastSig);
+  lastSig=sig}
+
+/* The three number cards are built once. Later loads only update the numbers, so they never flicker. */
+const sNum={total:h('div',{class:'n'}),cleared:h('div',{class:'n'}),hold:h('div',{class:'n'})},pctTxt=h('b',{}),meter=h('div',{class:'meter',role:'progressbar','aria-label':'Share of students cleared','aria-valuemin':0,'aria-valuemax':100,style:'margin-top:12px'},h('i',{}));
+let statsBuilt=false,loadToken=0;
+const buildStats=()=>{fill(stats,
+  ...[['Total students','total','users',''],['Cleared','cleared','check-circle','ok'],['On hold','hold','pause-circle','warn']].map(([k,key,ic,c])=>h('div',{class:'card lift stat'},h('span',{class:'ico '+c},icon(ic)),h('div',{},sNum[key],h('div',{class:'k'},k)))),
+  h('div',{class:'card'},h('div',{class:'row'},h('b',{},'Overall clearance rate'),pctTxt),meter));statsBuilt=true};
+
+async function load(){
+  const my=++loadToken;if(!listSk.isConnected)listBox.classList.add('loading');   // keep the list on screen while new data loads
+  try{const [s,r]=await Promise.all([api('GET','/clearance/summary'),api('GET','/students?overall='+statusSel.value)]);
+    if(my!==loadToken)return;
+    list=r.data;page=1;const pct=s.total_students?Math.round(100*s.cleared/s.total_students):0;
+    sNum.total.textContent=s.total_students;sNum.cleared.textContent=s.cleared;sNum.hold.textContent=s.hold;
+    pctTxt.textContent=pct+'%';meter.setAttribute('aria-valuenow',pct);meter.firstChild.style.width=pct+'%';
+    if(!statsBuilt)buildStats();
+    listBox.classList.remove('loading');draw()}
+  catch(e){if(my!==loadToken)return;listBox.classList.remove('loading');listSk.remove();toast(e.message,'error');stats.replaceChildren();empty.replaceChildren(icon('alert'),h('p',{},e.message),h('button',{class:'btn sec sm',type:'button',onclick:load},icon('refresh'),'Try again'));empty.hidden=false;tw.hidden=pager.hidden=kit.bar.hidden=true}}
+
+q.oninput=()=>{page=1;draw()};statusSel.onchange=load;
+
+$('#app').replaceChildren(
+  pageHead('Staff desk','Staff desk',u.office?'Review student clearance records and update the status of the '+office(u.office)+' office.':'Review student clearance records and update the status of any office.'),
+  stats,
+  h('section',{class:'card'},
+    h('h2',{},icon('search'),'Student lookup'),
+    h('p',{class:'card-desc'},'Enter the full student ID to view the record and update office status.'),
+    h('div',{class:'lookup'},idField.el,openBtn),
+    privacyNote('Student IDs in the list below are masked. Enter the full ID to open a record.')),
+  panel,
+  u.office==='STUDENT_AFFAIRS'||u.role==='admin'?affairs:'',
+  h('section',{class:'card'},
+    h('h2',{},icon('users'),'Student clearance list'),
+    h('div',{class:'toolbar'},h('div',{class:'searchbox'},icon('search'),q),statusSel),
+    listBox));
+load()})();
+</script>
+<span id="app-ready" hidden></span>
+</body>
+</html>

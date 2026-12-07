@@ -4,47 +4,65 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Sign in · DNSC e-Clearance</title>
-<link rel="stylesheet" href="css/styles.css"><script>try{document.documentElement.dataset.theme=localStorage.theme||"light"}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap">
+<link rel="preload" as="image" href="assets/dnsc-building.webp" fetchpriority="high">
+<link rel="stylesheet" href="css/styles.css">
+<script>try{document.documentElement.dataset.theme=localStorage.theme||"light"}catch(e){}</script>
+<script src="js/api.js"></script><script src="js/ui.js"></script>
+<link rel="expect" href="#app-ready" blocking="render">
 </head>
 <body class="login">
+<div class="lscene" aria-hidden="true"><div class="lphoto"></div></div>
 <span class="tfloat" data-themebtn></span>
-<main class="glass" id="app">
-  <div class="brand"><div class="mark" aria-hidden="true">DNSC</div><div><b>e-Clearance Hub</b><span>Davao del Norte State College</span></div></div>
-  <h1>Welcome Back</h1>
-  <p class="sub">Sign in with your DNSC account</p>
-  <form id="f">
-    <label>Username<input id="u" autocomplete="username" required></label>
-    <label>Password<div class="pw"><input id="p" type="password" autocomplete="current-password" required><button type="button" id="show" aria-label="Show password">Show</button></div></label>
-    <button class="btn">Sign in</button>
-  </form>
-  <p id="err" role="alert"></p>
-  <p class="fine">Forgot your password? Please contact your office administrator.</p>
-  <p class="fine">Your data is handled under the Data Privacy Act (RA 10173).</p>
-  <p class="fine">Demo (mock mode): username student, staff or admin, any password.</p>
-</main>
-<div class="foot">DNSC e-Clearance Hub · IT312 Integrative Programming · 2026</div>
-<div id="toast" hidden role="status"></div>
-<script src="js/api.js"></script><script src="js/ui.js"></script>
+<div class="lwrap">
+  <main class="card lcard" id="app">
+    <div class="logo" aria-label="DNSC e-Clearance Hub"><span class="mark" aria-hidden="true">DNSC</span><span class="logo-t"><b>e-Clearance Hub</b><span>Davao del Norte State College</span></span></div>
+    <h1>Welcome back</h1>
+    <p class="sub">Sign in with your DNSC account</p>
+    <form id="f" novalidate>
+      <div class="field"><label for="u">Username<span class="req" aria-hidden="true">*</span></label><input id="u" autocomplete="username" required></div>
+      <div class="field"><label for="p">Password<span class="req" aria-hidden="true">*</span></label><div class="pw"><input id="p" type="password" autocomplete="current-password" required><button type="button" id="show" class="eye"></button></div></div>
+      <button class="btn" id="go">Sign in</button>
+    </form>
+    <p id="err" role="alert"></p>
+    <div class="lfoot">
+      <p class="fine">Forgot your password? Please contact your office administrator.</p>
+      <p class="fine">Your data is handled under the Data Privacy Act (RA 10173).</p>
+      <p class="fine" id="demo">Demo mode: use the username student, staff or admin with any password.</p>
+    </div>
+  </main>
+</div>
 <script>
-$('#show').onclick=()=>{const p=$('#p'),s=p.type==='password';p.type=s?'text':'password';$('#show').textContent=s?'Hide':'Show'};
-$('#f').onsubmit=async ev=>{
-    ev.preventDefault();
-    $('#err').textContent='';
-    try {
-        // 1. Call the backend
-        const r=await api('POST','/auth/login',{username:$('#u').value,password:$('#p').value});
-        
-        // 2. Save BOTH token and role to sessionStorage
-        S.token=r.access_token;
-        S.role=r.user.role; 
-        
-        // 3. Redirect using window.location.href
-        window.location.href={student:'student.html',staff:'staff.html',admin:'admin.html'}[r.user.role];
-        
-    } catch(e) {
-        $('#err').textContent = e.status === 429 ? 'Too many attempts.' : (e.message || 'Login failed');
-    }
-};
+mountThemeBtns();
+if(!USE_MOCK)$('#demo').remove();
+
+/* The campus photo is shown only after the browser has fully decoded it, then it fades in over the matching
+   green background. This stops the half-drawn, blurry top part that appeared while the picture was loading. */
+(()=>{const photo=$('.lphoto'),img=new Image(),show=()=>photo.classList.add('on');img.src='assets/dnsc-building.webp';
+  (img.decode?img.decode():new Promise((ok,no)=>{img.onload=ok;img.onerror=no})).then(show,show)})();
+
+/* ONE eye icon. A slash is drawn across it while the password is visible (the usual convention).
+   The button has a fixed size, so the input never resizes or shifts when you click it. */
+const eye=$('#show'),pwd=$('#p');
+const eyeIcon=icon('eye');
+const slash=document.createElementNS('http://www.w3.org/2000/svg','path');slash.setAttribute('d','M3 3l18 18');slash.setAttribute('class','slash');eyeIcon.append(slash);
+eye.append(eyeIcon);
+const setVisible=v=>{pwd.type=v?'text':'password';eye.setAttribute('aria-pressed',String(v));const t=v?'Hide password':'Show password';eye.setAttribute('aria-label',t);eye.title=t};
+setVisible(false);
+eye.addEventListener('mousedown',e=>e.preventDefault());          // keep the cursor in the password box
+eye.onclick=()=>{const pos=pwd.selectionStart;setVisible(pwd.type==='password');pwd.focus();try{pwd.setSelectionRange(pos,pos)}catch(e){}};
+
+$('#f').onsubmit=async ev=>{ev.preventDefault();const err=$('#err'),go=$('#go');err.textContent='';
+  if(!$('#u').value.trim()||!pwd.value){err.textContent='Please enter your username and password.';return}
+  setVisible(false);go.disabled=true;go.classList.add('loading');
+  try{const r=await api('POST','/auth/login',{username:$('#u').value,password:pwd.value});
+    S.removeItem('me');S.token=r.access_token;S.exp=String(Date.now()+(r.expires_in||1800)*1000);
+    // save the profile now, so the next page can draw its sidebar immediately (no empty flash after sign-in)
+    try{S.me=JSON.stringify(await api('GET','/auth/me'))}catch(e){}
+    location={student:'student.html',staff:'staff.html',admin:'admin.html'}[r.user.role]}
+  catch(e){err.textContent=e.status===429?'Too many attempts. Please try again later.':e.message;go.disabled=false;go.classList.remove('loading')}};
 </script>
+<span id="app-ready" hidden></span>
 </body>
 </html>
