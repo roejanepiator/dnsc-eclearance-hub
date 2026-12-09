@@ -19,10 +19,6 @@ All code is in `hub/`. Run every command below from inside `hub/`.
 4. Open `.env` and replace the 3 `ask-the-lead` values with the ones the Lead sent you **privately**
 5. `git status`  (`.env` must NOT be listed)
 
-Everyone uses the **same 3 keys**. Never paste them in Git, in a pinned message, or in a screenshot.
-`generate_keys.py` is for the Lead only. Do not run it (especially not `--force`): it would give you
-different keys from the team. If a key leaks, tell the Lead.
-
 ## Run
 - **Mock Registrar** (port 8001): `python registrar_mock_api.py`  (reads the key from `.env`)
 - **Hub** (port 8000): `uvicorn app.main:app --reload --port 8000`, then open http://127.0.0.1:8000/docs
