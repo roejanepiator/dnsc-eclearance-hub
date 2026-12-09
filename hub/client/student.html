@@ -27,7 +27,7 @@ const ringSvg=(done,total)=>{const C=2*Math.PI*46,p=total?done/total:0;
 try{
   // GET /api/v1/clearance/{student_id}  ->  {overall, overall_status, academic_term, offices:[{office,status,reason,updated_at}]}
   const c=await api('GET','/clearance/'+encodeURIComponent(u.student_id));
-  // The Hub has no /deadline route yet (it answers 404); the chip appears by itself once it does.
+  // The deadline endpoint is authenticated and returns the public-holiday-adjusted deadline.
   const dl=await api('GET','/deadline').then(d=>d&&d.final_deadline,()=>null);
   const total=c.offices.length,done=c.offices.filter(o=>o.status==='CLEARED').length,ok=c.overall==='CLEARED',n=total-done;
 

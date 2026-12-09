@@ -269,7 +269,12 @@ function buildShell(u){
 const app=$('#app'),cur=location.pathname.split('/').pop()||'index.html',mq=matchMedia('(max-width:900px)');let saved='';try{saved=localStorage.side||''}catch(e){}
 const shell=h('div',{class:'shell'+(saved==='mini'||(!saved&&innerWidth<1180)?' mini':'')});
 const link=([t,hr,ic])=>h('a',{class:'nlink',href:hr,title:t,'aria-current':hr===cur?'page':false},icon(ic),h('span',{class:'lbl'},t));
-const groups=NAV[u.role]||[];
+const groups=(NAV[u.role]||[]).map(([label,items])=>[label,[...items]]);
+// Registrar staff can access the official report export; other staff cannot.
+if(u.role==='staff'&&u.office==='REGISTRAR'){
+  const clearanceGroup=groups.find(([label])=>label==='Clearance');
+  if(clearanceGroup)clearanceGroup[1].push(['Reports','reports.html','file-text']);
+}
 const nav=h('nav',{'aria-label':'Main'},...groups.flatMap(([g,items])=>[h('div',{class:'nsec'},g),...items.map(link)]));
 // warm up the other pages so moving between them feels instant
 groups.flatMap(([,items])=>items).forEach(([,hr])=>{if(hr!==cur)document.head.append(h('link',{rel:'prefetch',href:hr}))});

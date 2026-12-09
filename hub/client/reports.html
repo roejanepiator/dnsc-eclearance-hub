@@ -15,7 +15,8 @@
 <main id="app"></main>
 <script>
 (async()=>{
-const u=await guard(['admin']);if(!u)return;   // the Hub allows report exports for admin accounts only
+const u=await guard(['admin','staff']);if(!u)return;
+if(!(u.role==='admin'||(u.role==='staff'&&u.office==='REGISTRAR'))){location.replace('staff.html');return} // Only admins and Registrar staff may export reports.
 
 /* File format choice: three cards that work like radio buttons (keyboard: arrow keys). */
 const FORMATS=[['csv','CSV','Excel compatible','sheet'],['json','JSON','For other systems','braces'],['xml','XML','For other systems','code']];
