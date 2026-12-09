@@ -32,7 +32,7 @@ def create_slip(student_id: str, request: Request,
             raise HTTPException(404, "Student not found")
         overall = get_clearance(conn, student_id)["overall_status"]
         try:
-            slip = slips.issue_slip(conn, student_id, overall)
+            slip = slips.issue_slip(conn, student_id, overall, key=settings.hmac_signing_key.encode("utf-8"))
         except slips.SlipError:
             raise HTTPException(409, "Clearance is not complete: no slip can be issued") from None
         add_audit_event(conn, "SLIP_ISSUED", user["user_id"], user["role"], "student", student_id,
@@ -51,7 +51,7 @@ def verify_slip(slip_id: str, request: Request):
     except ValidationError:
         raise HTTPException(404, "Slip not found") from None
     with get_db() as conn:
-        result = slips.verify_slip(conn, slip_id)
+        result = slips.verify_slip(conn, slip_id, key=settings.hmac_signing_key.encode("utf-8"))
         if result is None:
             raise HTTPException(404, "Slip not found")
         if result["valid"]:                      # the student may have been put on HOLD after the slip was issued

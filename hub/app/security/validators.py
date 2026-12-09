@@ -9,6 +9,7 @@ import re
 from pathlib import PurePosixPath
 
 OFFICE_CODES = ("LIBRARY", "ACCOUNTING", "STUDENT_AFFAIRS")
+STAFF_OFFICE_CODES = OFFICE_CODES + ("REGISTRAR",)
 STATUSES = ("CLEARED", "HOLD")
 REPORT_FORMATS = ("csv", "json", "xml")
 ROLE_NAMES = ("student", "staff", "admin")
@@ -47,8 +48,16 @@ def validate_student_id(value, field="student_id"):
 
 
 def validate_office_code(value, field="office_code"):
+    """Validate a clearance-signing office (Registrar is not a clearance office)."""
     if _text(field, value) not in OFFICE_CODES:
         raise ValidationError(field, "must be one of " + ", ".join(OFFICE_CODES))
+    return value
+
+
+def validate_staff_office_code(value, field="office_code"):
+    """Validate a staff account's home office, including non-signing Registrar staff."""
+    if _text(field, value) not in STAFF_OFFICE_CODES:
+        raise ValidationError(field, "must be one of " + ", ".join(STAFF_OFFICE_CODES))
     return value
 
 

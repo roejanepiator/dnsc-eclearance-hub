@@ -23,3 +23,10 @@ def can_view_student_clearance(user, student_id):
     if user["role"] in ("staff", "admin"):
         return True
     return user["role"] == "student" and user.get("student_id") == student_id
+
+
+def can_export_reports(user):
+    """Only admins and Registrar staff can export the official clearance report."""
+    return user["role"] == "admin" or (
+        user["role"] == "staff" and user.get("office_code") == "REGISTRAR"
+    )

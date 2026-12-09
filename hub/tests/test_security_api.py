@@ -50,6 +50,7 @@ class ApiSecurityTests(unittest.TestCase):
         for name, role, kw in (("rhea", "student", {"student_id": RHEA}), ("ana", "student", {"student_id": ANA}),
                                ("lib.staff", "staff", {"office_code": "LIBRARY"}),
                                ("acc.staff", "staff", {"office_code": "ACCOUNTING"}),
+                               ("registrar.staff", "staff", {"office_code": "REGISTRAR"}),
                                ("boss", "admin", {})):
             users.create_user(cls.db, f"{name}", PASSWORD, role, iterations=1000, **kw)
         cls.client = TestClient(app)
@@ -148,7 +149,8 @@ class ApiSecurityTests(unittest.TestCase):
         for method, path in (("get", "/students"), ("get", f"/students/{RHEA}"), ("post", "/clearance"),
                              ("post", "/clearance/summary"), ("get", f"/clearance/{RHEA}"),
                              ("post", f"/clearance/{RHEA}/slip"), ("get", "/reports/clearance?format=csv"),
-                             ("get", "/audit-log")):
+                             ("get", "/audit-log"), ("get", "/deadline"), ("get", "/imports"),
+                             ("post", "/imports/run")):
             r = getattr(self.client, method)(API + path)
             self.assertEqual(r.status_code, 401, f"{method} {path}")
 
@@ -213,6 +215,13 @@ class ApiSecurityTests(unittest.TestCase):
         self.assertIsNotNone(body["first_bad_audit_id"])
 
     # ------------------------------------------------------------------ reports (R10, R16)
+
+    def test_registrar_staff_can_export_reports_but_cannot_sign_clearance(self):
+        headers = self.auth("registrar.staff")
+        report = self.client.get(f"{API}/reports/clearance?format=json", headers=headers)
+        self.assertEqual(report.status_code, 200, report.text)
+        self.assertEqual(self.sign("registrar.staff", "LIBRARY").status_code, 403)
+
     def test_report_masks_ids_and_is_audited(self):
         h = self.auth("boss")
         for fmt in ("csv", "json", "xml"):
