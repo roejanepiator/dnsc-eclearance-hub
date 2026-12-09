@@ -60,6 +60,7 @@ eye.onclick=()=>{const pos=pwd.selectionStart;setVisible(pwd.type==='password');
 $('#f').onsubmit=async ev=>{ev.preventDefault();const err=$('#err'),go=$('#go');err.textContent='';
   if(!$('#u').value.trim()||!pwd.value){err.textContent='Please enter your username and password.';return}
   setVisible(false);go.disabled=true;go.classList.add('loading');
+  ['token','exp','me'].forEach(k=>S.removeItem(k));   // an old token must never be mixed into a new sign-in
   try{const r=await api('POST','/auth/login',{username:$('#u').value.trim(),password:pwd.value});
     S.removeItem('me');S.token=r.access_token;S.exp=String(Date.now()+(r.expires_in||1800)*1000);
     pwd.value='';
