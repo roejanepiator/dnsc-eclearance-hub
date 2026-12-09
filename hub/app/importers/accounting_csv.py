@@ -118,7 +118,7 @@ def parse_accounting_csv(data, registrar_ids, export_date):
     kept, duplicate_rejects = resolve_duplicates(
         valid_rows,
         key_of=lambda r: (r["student_id"], r["term"]),
-        compare_of=lambda r: (r["assessed"], r["paid"], r["balance"]),
+        compare_of=lambda r: (r["assessed"], r["paid"], r["balance"], r["last_payment_date"]),
     )
     result.accepted = kept
     result.rejects.extend(duplicate_rejects)

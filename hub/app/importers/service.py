@@ -9,7 +9,7 @@ import json
 import uuid
 from pathlib import Path
 
-from ..clearance import recompute
+from ..clearance import recompute_with_audit
 from .accounting_csv import parse_accounting_csv
 from .common import AdapterError, make_reject, now_iso
 from .library_xml import parse_library_xml
@@ -110,7 +110,36 @@ def import_file(conn, path, source, key, now=None):
             else:                                # card number already belongs to another student
                 rejects.append(make_reject(record["card_no"], ["DATA_CONFLICT"], sid, dict(record)))
 
+        # Team decision 4: a future-dated payment row is not valid evidence. If there is no
+        # other valid row for the same student/term in this import, remove the older record so
+        # the clearance engine correctly applies NO_ACCOUNTING_RECORD.
+        if source == "ACCOUNTING":
+            accepted_keys = {(r["student_id"], r["term"]) for r in result.accepted}
+            for rejected in rejects:
+                if "FUTURE_DATE" not in rejected["reasons"] or not rejected.get("student_id"):
+                    continue
+                raw_row = rejected.get("raw_data") or {}
+                rejected_term = raw_row.get("Term")
+                sid = rejected["student_id"]
+                if not rejected_term or (sid, rejected_term) in accepted_keys:
+                    continue
+                cur = conn.execute(
+                    "DELETE FROM accounting_records WHERE student_id = ? AND term = ?",
+                    (sid, rejected_term),
+                )
+                if cur.rowcount:
+                    changed.add(sid)
+                    from ..security.audit import add_audit_event
+                    add_audit_event(
+                        conn, "ACCOUNTING_RECORD_INVALIDATED", None, "system", "student", sid, None,
+                        f"future-dated payment rejected; prior {rejected_term} record invalidated", now=now,
+                    )
+
         for r in rejects:
+            # A conflicting, otherwise-valid row is an underlying data change: replace a
+            # previous MANUAL decision with NEEDS_REVIEW, and audit that replacement.
+            if "DATA_CONFLICT" in r["reasons"] and r.get("student_id"):
+                changed.add(r["student_id"])
             raw = {"student_id": r["student_id"], "reasons": r["reasons"], "row": r["raw_data"]}
             conn.execute(
                 "INSERT INTO import_rejects (import_id, row_ref, reason_code, raw_data, created_at) "
@@ -121,7 +150,7 @@ def import_file(conn, path, source, key, now=None):
                      (saved, len(rejects), import_id))
 
         office = "LIBRARY" if source == "LIBRARY" else "ACCOUNTING"
-        replaced = recompute(conn, changed={office: changed}, now=now)
+        replaced = recompute_with_audit(conn, changed={office: changed}, now=now)
 
     return {"import_id": import_id, "source": source, "filename": path.name, "status": "ACCEPTED",
             "reject_reason": None, "accepted_rows": saved, "rejected_rows": len(rejects),
@@ -137,14 +166,23 @@ def _save_library(conn, r, import_id, changed):
                          (r["card_no"], sid)).fetchone()
     if clash:
         return False
-    old = conn.execute("SELECT unreturned_books, unpaid_fines FROM library_records WHERE student_id = ?",
-                       (sid,)).fetchone()
-    if old is None or tuple(old) != (r["unreturned_books"], r["unpaid_fines"]):
+    old = conn.execute(
+        "SELECT card_no, unreturned_books, unpaid_fines, last_borrowed "
+        "FROM library_records WHERE student_id = ?", (sid,)
+    ).fetchone()
+    new_values = (r["card_no"], r["unreturned_books"], r["unpaid_fines"], r["last_borrowed"])
+    if old is None or tuple(old) != new_values:
         changed.add(sid)
-    conn.execute("DELETE FROM library_records WHERE student_id = ?", (sid,))
     conn.execute(
-        "INSERT INTO library_records (card_no, student_id, unreturned_books, unpaid_fines, last_borrowed, "
-        "import_id) VALUES (?, ?, ?, ?, ?, ?)",
+        """INSERT INTO library_records
+           (card_no, student_id, unreturned_books, unpaid_fines, last_borrowed, import_id)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(student_id) DO UPDATE SET
+               card_no = excluded.card_no,
+               unreturned_books = excluded.unreturned_books,
+               unpaid_fines = excluded.unpaid_fines,
+               last_borrowed = excluded.last_borrowed,
+               import_id = excluded.import_id""",
         (r["card_no"], sid, r["unreturned_books"], r["unpaid_fines"], r["last_borrowed"], import_id))
     return True
 
@@ -152,12 +190,22 @@ def _save_library(conn, r, import_id, changed):
 def _save_accounting(conn, r, import_id, changed):
     """One Accounting row per student and term: a newer row replaces the old one."""
     sid = r["student_id"]
-    old = conn.execute("SELECT assessed, paid, balance FROM accounting_records "
-                       "WHERE student_id = ? AND term = ?", (sid, r["term"])).fetchone()
-    if old is None or tuple(old) != (r["assessed"], r["paid"], r["balance"]):
+    old = conn.execute(
+        "SELECT assessed, paid, balance, last_payment_date FROM accounting_records "
+        "WHERE student_id = ? AND term = ?", (sid, r["term"])
+    ).fetchone()
+    new_values = (r["assessed"], r["paid"], r["balance"], r["last_payment_date"])
+    if old is None or tuple(old) != new_values:
         changed.add(sid)
     conn.execute(
-        "INSERT OR REPLACE INTO accounting_records (student_id, term, assessed, paid, balance, "
-        "last_payment_date, import_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        """INSERT INTO accounting_records
+           (student_id, term, assessed, paid, balance, last_payment_date, import_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(student_id, term) DO UPDATE SET
+               assessed = excluded.assessed,
+               paid = excluded.paid,
+               balance = excluded.balance,
+               last_payment_date = excluded.last_payment_date,
+               import_id = excluded.import_id""",
         (sid, r["term"], r["assessed"], r["paid"], r["balance"], r["last_payment_date"], import_id))
     return True
