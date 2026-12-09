@@ -15,7 +15,7 @@
 <main id="app"></main>
 <script>
 (async()=>{
-const u=await guard(['staff','admin']);if(!u)return;
+const u=await guard(['admin']);if(!u)return;   // the Hub allows report exports for admin accounts only
 
 /* File format choice: three cards that work like radio buttons (keyboard: arrow keys). */
 const FORMATS=[['csv','CSV','Excel compatible','sheet'],['json','JSON','For other systems','braces'],['xml','XML','For other systems','code']];
@@ -26,8 +26,9 @@ const tiles=FORMATS.map(([v,t,sub,ic])=>{
   input.onchange=()=>{format=v;tiles.forEach(x=>x.classList.toggle('on',x===tile))};
   return tile});
 
+// GET /api/v1/reports/clearance?format=csv|json|xml  ->  the file (student IDs are masked by the Hub; every export is written to the audit log)
 const go=h('button',{class:'btn',type:'button',onclick:()=>busy(go,async()=>{
-  try{const b=await api('GET','/reports/clearance?format='+format,null,true),url=URL.createObjectURL(b),
+  try{const b=await api('GET','/reports/clearance?format='+format,undefined,true),url=URL.createObjectURL(b),
       a=h('a',{href:url,download:'clearance_report.'+format});
     document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
     toast('Report exported','success')}

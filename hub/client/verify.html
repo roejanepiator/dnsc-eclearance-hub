@@ -17,10 +17,10 @@
 <script>
 mountThemeBtns();
 (async()=>{const id=new URLSearchParams(location.search).get('slip'),m=$('#app'),
-WHY={SIGNATURE_MISMATCH:'The slip was changed or is not genuine.',EXPIRED:'The slip has expired.',REVOKED:'The slip was cancelled.'};
+WHY={SIGNATURE_MISMATCH:'The slip was changed or is not genuine.',EXPIRED:'The slip has expired.',REVOKED:'The slip was cancelled because the clearance status changed.',STATUS_CHANGED:'The student is no longer fully cleared.'};
 const bad=(title,text)=>m.replaceChildren(h('section',{class:'card vres bad'},h('div',{class:'big'},icon('x-circle')),h('h1',{},title),h('p',{},text)));
 if(!id){bad('No slip to check','Open this page from the link or QR code on a clearance slip.');return}
-try{const r=await api('GET','/slips/'+encodeURIComponent(id)+'/verify');
+try{const r=await api('GET','/slips/'+encodeURIComponent(id)+'/verify')   // public endpoint: GET /api/v1/slips/{slip_id}/verify;
 m.replaceChildren(h('section',{class:'card vres '+(r.valid?'ok':'bad')},h('div',{class:'big'},icon(r.valid?'check-circle':'x-circle')),h('h1',{style:'margin-bottom:12px'},r.valid?'Valid clearance slip':'Slip is not valid'),
 r.valid?h('div',{},h('p',{},'Student ID: '+r.student_id),h('p',{},badge(r.overall)),h('p',{class:'muted'},'Issued: '+fmt(r.issued_at)),h('p',{class:'muted'},'Expires: '+fmt(r.expires_at))):h('p',{},'Reason: '+(WHY[r.reason]||r.reason||'Unknown'))))}
 catch(e){bad('Slip not found',e.message)}})();
