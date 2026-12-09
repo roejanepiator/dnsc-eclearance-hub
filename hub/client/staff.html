@@ -96,7 +96,7 @@ const affairs=(()=>{
     if(bad){(fId.el.querySelector('.invalid')||fDesc.el.querySelector('.invalid')).focus();return}
     const body={student_id:iIn.value.trim(),record_type:tIn.value,description:dIn.value.trim(),outstanding:true};
     confirmAction({title:'Confirm submission',message:'Are you sure you want to add this record for student '+body.student_id+'? Please review the information before continuing.',confirmText:'Confirm submission',tone:'info',
-      run:async()=>{try{await api('POST','/affairs/records',body)}catch(e){if(e.status===404)throw new Error('Student Affairs records are not enabled on the server yet. Please tell the API developer.');throw e}}})
+      run:async()=>{try{await api('POST','/affairs/records',body)} catch(e) {if(e.status===404) throw new Error('Student Affairs records are not enabled on the server yet. Please tell the API developer.');throw e}}})
       .then(ok=>{if(ok){toast('Record added','success');iIn.value=dIn.value='';fId.clear();fDesc.clear()}})}},icon('plus'),'Add record');
   return h('section',{class:'card'},
     h('h2',{},icon('users'),'Add Student Affairs record'),
