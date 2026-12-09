@@ -1,6 +1,6 @@
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict
 
 from ..clearance import clearance_summary, evaluate_clearance, get_clearance
@@ -16,16 +16,20 @@ from ..security.validators import (ValidationError, validate_academic_term, vali
 router = APIRouter(prefix="/api/v1/clearance", tags=["Clearance"])
 
 
-# ─────────────────────────────────────────────
-# 📦 Request Models (extra fields are rejected: allow-list, R11)
-# ─────────────────────────────────────────────
 class ClearanceEvaluateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     student_id: str
     office_code: str
-    status: str  # CLEARED or HOLD
+    status: str
     reason: Optional[str] = None
-    academic_term: Optional[str] = None  # core logic defaults to latest period
+    academic_term: Optional[str] = None
+
+
+class OfficeDecisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: str
+    reason: Optional[str] = None
+    academic_term: Optional[str] = None
 
 
 class ClearanceSummaryRequest(BaseModel):
@@ -33,71 +37,72 @@ class ClearanceSummaryRequest(BaseModel):
     program: Optional[str] = None
 
 
-# ─────────────────────────────────────────────
-# 🔹 POST /clearance: office staff sign off or put a hold (R12, R16)
-# ─────────────────────────────────────────────
-@router.post("")
-def post_clearance(data: ClearanceEvaluateRequest, request: Request,
-                   user=Depends(require_roles("staff", "admin"))):
+def _set_office_status(student_id, office_code, status, reason, academic_term, request, user):
     try:
-        validate_student_id(data.student_id)
-        validate_status(data.status)
-        reason = validate_reason(data.reason, required=(data.status == "HOLD"))
-        term = validate_academic_term(data.academic_term) if data.academic_term else None
-        if data.office_code.upper() == "OVERALL":
-            raise HTTPException(
-                status_code=400,
-                detail="office_code OVERALL is server-computed and cannot be set directly",
-            )
-        validate_office_code(data.office_code)
+        validate_student_id(student_id)
+        validate_status(status)
+        reason = validate_reason(reason, required=(status == "HOLD"))
+        term = validate_academic_term(academic_term) if academic_term else None
+        validate_office_code(office_code)
     except ValidationError as exc:
         raise HTTPException(400, f"{exc.field}: {exc.message}") from None
 
-    # Staff may only act for their own office; admin for any.
-    if not can_set_office_status(user, data.office_code):
+    if not can_set_office_status(user, office_code):
         with get_db() as conn:
             add_audit_event(conn, "ACCESS_DENIED", user["user_id"], user["role"], "student",
-                            data.student_id, client_ip(request), f"office {data.office_code}")
+                            student_id, client_ip(request), f"office {office_code}")
         raise HTTPException(403, "Staff can only change their own office")
 
     with get_db() as conn:
-        if not conn.execute("SELECT student_id FROM students WHERE student_id = ?",
-                            (data.student_id,)).fetchone():
-            raise HTTPException(status_code=404, detail="Student not found")
-        try:
-            result = evaluate_clearance(
-                conn=conn,
-                student_id=data.student_id,
-                office_code=data.office_code,
-                status=data.status,
-                reason=reason,
-                source="MANUAL",                 # the client cannot choose the source
-                updated_by=user["user_id"],
-                academic_term=term,
-            )
-        except ValueError as e:
-            raise HTTPException(status_code=400, detail=str(e))
-
-        # Who, what, when (R16)
-        add_audit_event(conn, "SIGN_OFF" if data.status == "CLEARED" else "SET_HOLD",
-                        user["user_id"], user["role"], "student", data.student_id, client_ip(request),
-                        f"office={data.office_code}" + (f" reason={reason}" if reason else ""))
-        if data.status == "HOLD":
-            revoke_slips_for_student(conn, data.student_id)   # an old slip must not outlive a new hold
-
+        row = conn.execute("SELECT status FROM students WHERE student_id = ?", (student_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Student not found")
+        if row[0] == "LOA":
+            raise HTTPException(409, "LOA students remain on HOLD at all offices with reason ON_LOA")
+        result = evaluate_clearance(
+            conn=conn, student_id=student_id, office_code=office_code, status=status,
+            reason=reason, source="MANUAL", updated_by=user["user_id"], academic_term=term,
+        )
+        add_audit_event(
+            conn, "SIGN_OFF" if status == "CLEARED" else "SET_HOLD",
+            user["user_id"], user["role"], "student", student_id, client_ip(request),
+            f"office={office_code}" + (f" reason={reason}" if reason else ""),
+        )
+        if status == "HOLD":
+            revoke_slips_for_student(conn, student_id)
         return {
-            "ok": True,
-            "message": f"{data.office_code} status set to {data.status}",
-            "student_id": data.student_id,
-            "office_code": data.office_code,
-            "status": data.status,
-            "overall_status": result["overall_status"],
+            "ok": True, "message": f"{office_code} status set to {status}",
+            "student_id": student_id, "office_code": office_code, "status": status,
+            "overall_status": result["overall_status"], "academic_term": result["academic_term"],
         }
 
 
-# ─────────────────────────────────────────────
-# 🔹 POST /clearance/summary: staff and admin only
-# ─────────────────────────────────────────────
+@router.post("")
+def post_clearance(data: ClearanceEvaluateRequest, request: Request,
+                   user=Depends(require_roles("staff", "admin"))):
+    return _set_office_status(data.student_id, data.office_code, data.status, data.reason,
+                              data.academic_term, request, user)
+
+
+@router.put("/{student_id}/offices/{office_code}")
+def update_office_clearance(student_id: str, office_code: str, data: OfficeDecisionRequest,
+                            request: Request, user=Depends(require_roles("staff", "admin"))):
+    return _set_office_status(student_id, office_code.upper(), data.status, data.reason,
+                              data.academic_term, request, user)
+
+
+@router.get("/summary")
+def get_clearance_summary(program: Optional[str] = None,
+                          user=Depends(require_roles("staff", "admin"))):
+    if program:
+        try:
+            program = validate_program_code(program)
+        except ValidationError as exc:
+            raise HTTPException(400, f"{exc.field}: {exc.message}") from None
+    with get_db() as conn:
+        return clearance_summary(conn, program=program)
+
+
 @router.post("/summary")
 def post_clearance_summary(data: ClearanceSummaryRequest,
                            user=Depends(require_roles("staff", "admin"))):
@@ -108,21 +113,15 @@ def post_clearance_summary(data: ClearanceSummaryRequest,
     with get_db() as conn:
         counts = clearance_summary(conn, program=program)
         return {
-            "ok": True,
-            "program": program,
-            "total": counts["total"],
-            "cleared": counts["cleared"],
-            "hold": counts["hold"],
-            "no_record": counts["no_record"],
+            "ok": True, "program": program, "total": counts["total"],
+            "cleared": counts["cleared"], "hold": counts["hold"],
+            "no_record": counts["no_record"], "by_office": counts["by_office"],
         }
 
 
-# ─────────────────────────────────────────────
-# 🔹 GET /clearance/{student_id}: students see only their own (R12)
-# Declared AFTER the fixed paths above so "summary" is never read as a student ID.
-# ─────────────────────────────────────────────
 @router.get("/{student_id}")
-def get_student_clearance(student_id: str, user=Depends(require_roles("student", "staff", "admin"))):
+def get_student_clearance(student_id: str,
+                          user=Depends(require_roles("student", "staff", "admin"))):
     try:
         validate_student_id(student_id)
     except ValidationError as exc:
