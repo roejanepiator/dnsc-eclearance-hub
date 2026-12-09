@@ -21,7 +21,7 @@
     <h1>Welcome back</h1>
     <p class="sub">Sign in with your DNSC account</p>
     <form id="f" novalidate>
-      <div class="field"><label for="u">Username<span class="req" aria-hidden="true">*</span></label><input id="u" autocomplete="username" required></div>
+      <div class="field"><label for="u">Username<span class="req" aria-hidden="true">*</span></label><input id="u" autocomplete="username" maxlength="64" required></div>
       <div class="field"><label for="p">Password<span class="req" aria-hidden="true">*</span></label><div class="pw"><input id="p" type="password" autocomplete="current-password" required><button type="button" id="show" class="eye"></button></div></div>
       <button class="btn" id="go">Sign in</button>
     </form>
@@ -29,18 +29,20 @@
     <div class="lfoot">
       <p class="fine">Forgot your password? Please contact your office administrator.</p>
       <p class="fine">Your data is handled under the Data Privacy Act (RA 10173).</p>
-      <p class="fine" id="demo">Demo mode: use the username student, staff or admin with any password.</p>
     </div>
   </main>
 </div>
 <script>
 mountThemeBtns();
-if(!USE_MOCK)$('#demo').remove();
+// The demo/mock hint is gone: the sign-in page now talks to the real Hub.
+if(new URLSearchParams(location.search).has('expired'))$('#err').textContent='Your session has ended. Please sign in again.';
 
 /* The campus photo is shown only after the browser has fully decoded it, then it fades in over the matching
    green background. This stops the half-drawn, blurry top part that appeared while the picture was loading. */
-(()=>{const photo=$('.lphoto'),img=new Image(),show=()=>photo.classList.add('on');img.src='assets/dnsc-building.webp';
-  (img.decode?img.decode():new Promise((ok,no)=>{img.onload=ok;img.onerror=no})).then(show,show)})();
+(()=>{const photo=$('.lphoto'),img=new Image();let painted=false;requestAnimationFrame(()=>painted=true);
+  // ready before the first frame -> it is simply there (no fade); otherwise it fades in once fully decoded
+  const show=()=>{if(!painted)photo.classList.add('instant');photo.classList.add('on')};
+  img.src='assets/dnsc-building.webp';(img.decode?img.decode():new Promise((ok,no)=>{img.onload=ok;img.onerror=no})).then(show,show)})();
 
 /* ONE eye icon. A slash is drawn across it while the password is visible (the usual convention).
    The button has a fixed size, so the input never resizes or shifts when you click it. */
@@ -53,15 +55,18 @@ setVisible(false);
 eye.addEventListener('mousedown',e=>e.preventDefault());          // keep the cursor in the password box
 eye.onclick=()=>{const pos=pwd.selectionStart;setVisible(pwd.type==='password');pwd.focus();try{pwd.setSelectionRange(pos,pos)}catch(e){}};
 
+/* Sign in: POST /api/v1/auth/login  {username, password}  ->  {access_token, expires_in, user:{role,...}}
+   The password is only sent to the Hub; it is never stored in the browser. */
 $('#f').onsubmit=async ev=>{ev.preventDefault();const err=$('#err'),go=$('#go');err.textContent='';
   if(!$('#u').value.trim()||!pwd.value){err.textContent='Please enter your username and password.';return}
   setVisible(false);go.disabled=true;go.classList.add('loading');
-  try{const r=await api('POST','/auth/login',{username:$('#u').value,password:pwd.value});
+  try{const r=await api('POST','/auth/login',{username:$('#u').value.trim(),password:pwd.value});
     S.removeItem('me');S.token=r.access_token;S.exp=String(Date.now()+(r.expires_in||1800)*1000);
+    pwd.value='';
     // save the profile now, so the next page can draw its sidebar immediately (no empty flash after sign-in)
     try{S.me=JSON.stringify(await api('GET','/auth/me'))}catch(e){}
-    location={student:'student.html',staff:'staff.html',admin:'admin.html'}[r.user.role]}
-  catch(e){err.textContent=e.status===429?'Too many attempts. Please try again later.':e.message;go.disabled=false;go.classList.remove('loading')}};
+    location={student:'student.html',staff:'staff.html',admin:'admin.html'}[r.user.role]||'index.html'}
+  catch(e){err.textContent=e.message;go.disabled=false;go.classList.remove('loading')}};
 </script>
 <span id="app-ready" hidden></span>
 </body>

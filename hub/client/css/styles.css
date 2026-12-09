@@ -212,7 +212,7 @@ tbody tr{transition:background-color var(--t-fast) var(--ease)}tbody tr:hover{ba
   .stk table{min-width:0}.stk thead{display:none}.stk tr{display:block;padding:10px 6px;border-bottom:1px solid var(--line)}.stk tr:last-child{border-bottom:0}
   .stk td{display:flex;justify-content:space-between;gap:12px;border:0;padding:6px 10px}.stk td::before{content:attr(data-label);font:700 12px var(--font-b);letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
 }
-.tabs{display:flex;gap:6px;border-bottom:1px solid var(--line);margin-bottom:20px;overflow-x:auto}
+.tabs{display:flex;gap:6px;border-bottom:1px solid var(--line);margin-bottom:20px;overflow-x:auto;overflow-y:hidden}
 .tabs button{display:flex;align-items:center;gap:8px;background:none;border:0;border-bottom:3px solid transparent;padding:10px 14px;margin-bottom:-1px;font:600 14.5px var(--font-b);color:var(--muted);cursor:pointer;white-space:nowrap;transition:color var(--t) var(--ease),border-color var(--t) var(--ease)}
 .tabs button:hover{color:var(--text)}.tabs button[aria-selected=true]{color:var(--link);border-bottom-color:var(--accent)}
 
@@ -254,8 +254,8 @@ tbody tr{transition:background-color var(--t-fast) var(--ease)}tbody tr:hover{ba
 /* ---------- sign-in: campus photo + the same card, inputs and buttons as the rest of the app ---------- */
 body.login{background:#0D2A1D}
 .lscene{position:fixed;inset:0;z-index:0;background:linear-gradient(180deg,#14573A,#0E4A31)}
-.lphoto{position:absolute;inset:0;background:url(../assets/dnsc-building.webp) center/cover no-repeat;opacity:0;transition:opacity .4s var(--ease)}
-.lphoto.on{opacity:1}
+.lphoto{position:absolute;inset:0;background:url(../assets/dnsc-building.webp) center/cover no-repeat;opacity:0;transition:opacity .3s var(--ease)}
+.lphoto.on{opacity:1}.lphoto.instant{transition:none}
 .lscene::before,.lscene::after{content:"";position:absolute;inset:0}
 .lscene::after{background:linear-gradient(180deg,rgba(13,59,40,.5),rgba(13,59,40,.78))}
 .lscene::before{background:rgba(4,14,9,.5);opacity:var(--dim);z-index:1}
@@ -311,15 +311,15 @@ input::-webkit-credentials-auto-fill-button{visibility:hidden;pointer-events:non
    only the page content fades. Browsers without support just load normally. */
 @view-transition{navigation:auto}
 ::view-transition{background:var(--bg)}
-/* Page content: the old page fades out quickly, the new page fades in right after it. */
-::view-transition-old(root){animation:fadeout .1s var(--ease) both}
-::view-transition-new(root){animation:fade .18s var(--ease) .04s both}
-/* Sidebar and top bar are identical on every page, so they use the browser's own exact cross-fade
-   (old and new copies always add up to full opacity: nothing dips or flickers) with the same short duration
-   as the page content. They are never scaled or morphed between pages. */
+/* ONE transition for everything: the old page dissolves into the new page. The page content, sidebar and top bar
+   all use the browser's own exact cross-dissolve with the SAME duration, so they leave and arrive together
+   (nothing lingers on top of the next page, nothing dips to a light colour in between).
+   The sidebar and top bar are identical on every page, so they look perfectly still; they are never scaled. */
 .side{view-transition-name:sidebar}.top{view-transition-name:topbar}
 ::view-transition-group(sidebar),::view-transition-group(topbar){animation:none}
-::view-transition-old(sidebar),::view-transition-new(sidebar),::view-transition-old(topbar),::view-transition-new(topbar){animation-duration:.16s}
+::view-transition-old(root),::view-transition-new(root),
+::view-transition-old(sidebar),::view-transition-new(sidebar),
+::view-transition-old(topbar),::view-transition-new(topbar){animation-duration:.18s;animation-timing-function:var(--ease)}
 .no-vt main#app{animation:fade var(--t) var(--ease) both}
 
 /* ---------- smooth light / dark switch ----------

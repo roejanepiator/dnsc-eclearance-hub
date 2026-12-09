@@ -74,12 +74,12 @@ const REASON={UNRETURNED_BOOKS:'You still have unreturned library books. Return 
 const OFFICE={LIBRARY:'Library',ACCOUNTING:'Accounting',STUDENT_AFFAIRS:'Student Affairs',REGISTRAR:'Registrar'};
 const OFFICE_ICON={LIBRARY:'book-open',ACCOUNTING:'wallet',STUDENT_AFFAIRS:'users',REGISTRAR:'file-text'};
 const office=o=>OFFICE[o]||String(o).replace(/_/g,' ');
-const SM={CLEARED:['ok','check-circle'],ACCEPTED:['ok','check-circle'],HOLD:['warn','pause-circle'],REJECTED:['bad','x-circle'],FAILED:['bad','x-circle'],RUNNING:['info','refresh']};
+const SM={CLEARED:['ok','check-circle'],ACCEPTED:['ok','check-circle'],HOLD:['warn','pause-circle'],REJECTED:['bad','x-circle'],FAILED:['bad','x-circle'],RUNNING:['info','refresh'],ENROLLED:['info','user'],LOA:['warn','pause-circle']};
 // Status badge: always an icon AND a text label (colour is never the only signal).
 const badge=s=>{const [c,i]=SM[s]||['neutral','info'];return h('span',{class:'badge '+c},icon(i),String(s))};
 const fmt=d=>d?new Date(d).toLocaleString('en-PH',{dateStyle:'medium',timeStyle:'short'}):'';
 const fmtDay=d=>d?new Date(d+'T00:00:00').toLocaleDateString('en-PH',{year:'numeric',month:'long',day:'numeric'}):'';
-const nameOf=u=>u.display_name||u.username||'User';
+const nameOf=u=>u.display_name||u.username||'User';   // the Hub sends a username (no separate display name)
 const initials=n=>String(n).split(/\s+/).filter(Boolean).slice(0,2).map(x=>x[0]).join('').toUpperCase();
 const STEP={UNRETURNED_BOOKS:'Return the borrowed books to the Library.',UNPAID_FINES:'Pay your library fine at the Library.',BALANCE_DUE:'Settle your balance at the Accounting office.',NO_ACCOUNTING_RECORD:'Visit the Accounting office so they can confirm your payment record.',AFFAIRS_OUTSTANDING:'Return the borrowed item or finish the pending requirement at Student Affairs.',ON_LOA:'Contact the Registrar about your enrollment status.',NEEDS_REVIEW:'Wait while the office checks your record. No action is needed from you yet.'};
 const ref=(p,x)=>p+'-'+String(x).replace(/\D/g,'').slice(-5);
@@ -87,10 +87,8 @@ const ref=(p,x)=>p+'-'+String(x).replace(/\D/g,'').slice(-5);
 /* Presentation only: the real role values (student, staff, admin) are never changed. */
 const roleName=r=>({student:'Student',staff:'Staff',admin:'Admin'}[r]||(r?String(r).charAt(0).toUpperCase()+String(r).slice(1):''));
 const roleLabel=u=>u.role==='staff'&&u.office?office(u.office)+' Staff':roleName(u.role);
-// Readable text for codes the back end sends (the raw code stays in the tooltip).
-const IMPORT_WHY={HASH_MISMATCH:'File changed after it was signed',SIGNATURE_INVALID:'Signature is not valid',REPLAY:'File was already imported'};
-const importWhy=c=>c?(IMPORT_WHY[c]||c):null;
-const AUDIT_ACTION={LOGIN_OK:'Login successful',LOGIN_FAIL:'Login failed',SIGN_OFF:'Sign-off',SET_HOLD:'Hold placed',VIEW_STUDENT:'Student record viewed',EXPORT:'Report exported',IMPORT_REJECTED:'Import rejected'};
+// Readable text for the audit-log action names the Hub writes (the raw name stays in the tooltip).
+const AUDIT_ACTION={LOGIN_OK:'Sign-in',LOGIN_FAIL:'Failed sign-in',LOGIN_LOCKED:'Account locked',SIGN_OFF:'Sign-off',SET_HOLD:'Hold placed',VIEW_STUDENT:'Student record viewed',SLIP_ISSUED:'Clearance slip issued',SLIP_VERIFY_FAIL:'Slip check failed',EXPORT:'Report exported',ACCESS_DENIED:'Access denied'};
 const actionLabel=a=>a?(AUDIT_ACTION[a]||String(a).charAt(0)+String(a).slice(1).toLowerCase().replace(/_/g,' ')):null;
 
 /* ---------- toast (success / error / info) ---------- */
@@ -110,7 +108,8 @@ const msg=h('div',{class:'fmsg',id:o.id+'-m'},o.hint||'');
 const el=h('div',{class:'field'},h('label',{for:o.id},o.label,o.required?h('span',{class:'req','aria-hidden':'true'},'*'):''),c,msg);
 return{el,
 setError(t){c.classList.add('invalid');c.setAttribute('aria-invalid','true');msg.className='fmsg err';msg.setAttribute('role','alert');msg.replaceChildren(icon('alert'),h('span',{},t))},
-clear(){c.classList.remove('invalid');c.removeAttribute('aria-invalid');msg.className='fmsg';msg.removeAttribute('role');msg.replaceChildren(o.hint||'')}}}
+clear(){c.classList.remove('invalid');c.removeAttribute('aria-invalid');msg.className='fmsg';msg.removeAttribute('role');msg.replaceChildren(o.hint||'')},
+setHint(t){o.hint=t;if(!c.classList.contains('invalid'))msg.replaceChildren(t||'')}}}
 
 /* ---------- compact privacy note (small icon + one line, no big card) ---------- */
 const privacyNote=t=>h('p',{class:'privacy-note'},icon('lock'),h('span',{},t));
@@ -142,7 +141,10 @@ working=true;err.hidden=true;ok.classList.add('loading');ok.disabled=true;cancel
 try{if(o.run)await o.run(val);close(true)}catch(x){working=false;ok.classList.remove('loading');ok.disabled=false;cancel.disabled=false;err.textContent=(x&&x.message)||'Something went wrong. Please try again.';err.hidden=false}};
 document.addEventListener('keydown',key,true);document.body.append(ov);(ta||(o.danger?cancel:ok)).focus()})}
 
-const logout=()=>confirmAction({title:'Confirm log out',message:'Are you sure you want to log out of your account?',confirmText:'Log out',cancelText:'Stay logged in',tone:'warn',run:async()=>{S.clear();location='index.html'}});
+/* Log out: the confirm dialog closes FIRST, then the page changes. (Before, the page changed while the dialog was
+   still open, so the page transition showed a ghost of the dialog and the sidebar over the sign-in page.) */
+const logout=()=>confirmAction({title:'Confirm log out',message:'Are you sure you want to log out of your account?',confirmText:'Log out',cancelText:'Stay logged in',tone:'warn'})
+  .then(ok=>{if(ok)setTimeout(()=>{S.clear();location='index.html'},240)});
 
 /* ---------- smooth list updates (search, filter, sort, paging) ----------
    smoothUpdate(box, fn, tbody, changed)
@@ -190,10 +192,14 @@ sync();
 return{thead:h('thead',{},tr),bar,sorted:rows=>sortRows(rows,colOf(st.key),st.dir)}}
 
 /* dataTable({cols,rows,st}) -> a ready sortable table. cols[i].cell(row) draws a cell (optional). */
-function dataTable(o){const kit=sortKit(o.cols,o.st,()=>draw()),tb=h('tbody');let last='';
-const box=h('div',{class:'tw stk'},h('table',{},kit.thead,tb)),wrap=h('div',{class:'dt'},kit.bar,box);
-function draw(first){const rows=kit.sorted(o.rows),sig=rows.map(r=>o.rows.indexOf(r)).join();
-  const paint=()=>tb.replaceChildren(...rows.map(r=>h('tr',{},...o.cols.map(c=>{const v=c.cell?c.cell(r):r[c.key];return h('td',{'data-label':c.label},v==null||v===''?'—':v)}))));
+function dataTable(o){const kit=sortKit(o.cols,o.st,()=>{page=1;draw()}),tb=h('tbody'),size=o.pageSize||0;let last='',page=1;
+const tw=h('div',{class:'tw stk'},h('table',{},kit.thead,tb)),pager=size?h('div',{class:'pager'}):null,box=h('div',{class:'listbox'},tw,pager),wrap=h('div',{class:'dt'},kit.bar,box);
+function draw(first){const all=kit.sorted(o.rows),pages=size?Math.max(1,Math.ceil(all.length/size)):1;page=Math.min(page,pages);const s=size?(page-1)*size:0,rows=size?all.slice(s,s+size):all,
+  sig=rows.map(r=>o.rows.indexOf(r)).join()+'#'+page;
+  const paint=()=>{tb.replaceChildren(...rows.map(r=>h('tr',{},...o.cols.map(c=>{const v=c.cell?c.cell(r):r[c.key];return h('td',{'data-label':c.label},v==null||v===''?'—':v)}))));
+    if(pager){pager.hidden=all.length<=size;pager.replaceChildren(h('span',{},'Showing '+(s+1)+' to '+Math.min(s+size,all.length)+' of '+all.length),
+      h('div',{class:'row'},h('button',{class:'btn out sm',type:'button','aria-label':'Previous page',disabled:page<=1,onclick:()=>{page--;draw()}},icon('chevron-left'),'Previous'),h('span',{},'Page '+page+' of '+pages),
+        h('button',{class:'btn out sm',type:'button','aria-label':'Next page',disabled:page>=pages,onclick:()=>{page++;draw()}},'Next',icon('chevron-right'))))}};
   if(first)paint();else smoothUpdate(box,paint,tb,sig!==last);last=sig}
 draw(true);return wrap}
 
@@ -203,8 +209,8 @@ h('div',{class:'row'},h('div',{},h('h1',{},title),sub?h('p',{},sub):''),extra||'
 
 /* ---------- navigation (only pages that exist, per role; access is still enforced by guard() and the API) ---------- */
 const NAV={student:[['Clearance',[['My clearance','student.html','shield-check']]],['Account',[['My profile','profile.html','user']]]],
-staff:[['Clearance',[['Staff desk','staff.html','clipboard'],['Reports','reports.html','file-text']]],['Account',[['My profile','profile.html','user']]]],
-admin:[['Clearance',[['Staff desk','staff.html','clipboard'],['Reports','reports.html','file-text']]],['Administration',[['Imports and audit','admin.html','database']]],['Account',[['My profile','profile.html','user']]]]};
+staff:[['Clearance',[['Staff desk','staff.html','clipboard']]],['Account',[['My profile','profile.html','user']]]],
+admin:[['Clearance',[['Staff desk','staff.html','clipboard'],['Reports','reports.html','file-text']]],['Administration',[['Audit log','admin.html','shield-check']]],['Account',[['My profile','profile.html','user']]]]};
 const HOME={student:'student.html',staff:'staff.html',admin:'admin.html'};
 
 function buildShell(u){
@@ -216,7 +222,9 @@ const nav=h('nav',{'aria-label':'Main'},...groups.flatMap(([g,items])=>[h('div',
 // warm up the other pages so moving between them feels instant
 groups.flatMap(([,items])=>items).forEach(([,hr])=>{if(hr!==cur)document.head.append(h('link',{rel:'prefetch',href:hr}))});
 // the sign-in page and its photo are warmed up too, so logging out opens instantly
-['index.html','assets/dnsc-building.webp'].forEach(hr=>document.head.append(h('link',{rel:'prefetch',href:hr})));
+document.head.append(h('link',{rel:'prefetch',href:'index.html'}));
+// decode the sign-in photo in advance (while the browser is idle), so it is ready the moment you log out
+(window.requestIdleCallback||setTimeout)(()=>{const i=new Image();i.src='assets/dnsc-building.webp';i.decode&&i.decode().catch(()=>{})});
 const side=h('aside',{class:'side',id:'side','aria-label':'Sidebar'},
 h('div',{class:'side-top'},h('a',{class:'logo',href:HOME[u.role],'aria-label':'DNSC e-Clearance Hub home'},h('span',{class:'mark','aria-hidden':'true'},'DNSC'),h('span',{class:'logo-t'},h('b',{},'e-Clearance Hub'),h('span',{},'Davao del Norte State College')))),nav,
 h('div',{class:'side-foot'},h('div',{class:'me'},h('span',{class:'av','aria-hidden':'true'},initials(nameOf(u))),h('div',{},h('b',{},nameOf(u)),h('span',{},roleLabel(u)))),
@@ -237,12 +245,14 @@ app.setAttribute('tabindex','-1');shell.append(side,scrim,stage);document.body.p
    confirms it with the Hub in the background. This removes the blank flash on every page change.
    The Hub API still decides what the person is allowed to do. */
 async function guard(roles){let u=null;try{u=JSON.parse(S.me||'null')}catch(e){}
-if(u&&S.token){if(!roles.includes(u.role)){location='index.html';return}
+const wrong=x=>{location.replace(HOME[x.role]||'index.html')};
+if(u&&S.token){if(!roles.includes(u.role)){wrong(u);return}
 buildShell(u);
-api('GET','/auth/me').then(f=>{S.me=JSON.stringify(f);if(f.role!==u.role)location='index.html'}).catch(()=>{});
+api('GET','/auth/me').then(f=>{S.me=JSON.stringify(f);if(f.role!==u.role)location.replace(HOME[f.role]||'index.html')}).catch(()=>{});
 return u}
-try{u=await api('GET','/auth/me')}catch{location='index.html';return}
-if(!roles.includes(u.role)){location='index.html';return}
+if(!S.token){location.replace('index.html');return}
+try{u=await api('GET','/auth/me')}catch{location.replace('index.html');return}
+if(!roles.includes(u.role)){S.me=JSON.stringify(u);wrong(u);return}
 S.me=JSON.stringify(u);buildShell(u);return u}
 
 /* ---------- dropdown open / close with a short animation ---------- */
@@ -260,15 +270,14 @@ document.addEventListener('click',e=>{if(!w.contains(e.target))close()});documen
 
 /* ---------- notifications (built from real API data, same logic as before) ---------- */
 async function notes(u){const n=[],nm=nameOf(u);
-if(u.role==='student'){const [c,d]=await Promise.all([api('GET','/clearance/'+u.student_id),api('GET','/deadline')]);const dd=fmtDay(d.final_deadline);
-c.offices.filter(o=>o.status!=='CLEARED').forEach(o=>{const on=office(o.office),why=REASON[o.reason]||o.reason;
-n.push({t:on+' clearance is on hold',d:why,body:'Dear '+nm+',\n\nYour clearance at the '+on+' office is currently on hold.\n\nReason:\n'+why+'\n\nWhat happens next:\n1. '+(STEP[o.reason]||'Visit the '+on+' office.')+'\n2. The office updates your record. Your status changes once they sign off or the next import runs.\n3. Check your dashboard again to see the new status.\n\nThank you for your patience.\n\nReference: '+ref('CLR-'+o.office.slice(0,3),u.student_id)})});
-if(c.overall==='CLEARED')n.push({t:'You are cleared',d:'Your clearance slip is ready',body:'Dear '+nm+',\n\nCongratulations! Every office has signed off your clearance.\n\nWhat happens next:\n1. Open your dashboard and select "Get my clearance slip".\n2. Show the QR code to the staff member who asks for it.\n3. Submit your clearance on or before '+dd+'.\n\nThank you.\n\nReference: '+ref('CLR-ALL',u.student_id)});
-n.push({t:'Clearance deadline: '+dd,d:'Clearance closes on '+dd,body:'Dear '+nm+',\n\nThis is a reminder that the clearance period closes on '+dd+'. The date already skips weekends and Philippine public holidays.\n\nWhat to do:\n1. Check which offices are still on hold.\n2. Resolve them before the deadline.\n3. Get your clearance slip once every office is cleared.\n\nThank you.'})}
-else{const s=await api('GET','/clearance/summary');
-n.push({t:s.hold+' students on hold',d:s.cleared+' of '+s.total_students+' students are cleared',body:'Hello '+nm+',\n\n'+s.hold+' of '+s.total_students+' students are on hold, and '+s.cleared+' are cleared.\n\nWhat to do:\n1. Open the Staff desk and filter by On hold.\n2. Check the records for your office.\n3. Sign off students whose issues are resolved.\n\nThank you.'});
-if(u.role==='admin'){const r=await api('GET','/imports');r.data.filter(i=>i.status==='REJECTED').forEach(i=>{const why=i.reject_reason||'unknown';
-n.push({t:'Import rejected',d:i.filename+' ('+why+')',body:'Hello '+nm+',\n\nThe file '+i.filename+' was rejected ('+why+'). None of its rows were imported.\n\nWhat happens next:\n1. Check whether the file changed after it was signed.\n2. Ask the office to export and sign it again.\n3. Run the import again. The rejection is recorded in the audit log.\n\nReference: '+ref('IMP',i.filename)})})}}
+if(u.role==='student'){const c=await api('GET','/clearance/'+u.student_id);
+c.offices.filter(o=>o.status!=='CLEARED').forEach(o=>{const on=office(o.office),why=REASON[o.reason]||o.reason||'The office placed a hold on your clearance.';
+n.push({t:on+' clearance is on hold',d:why,body:'Dear '+nm+',\n\nYour clearance at the '+on+' office is currently on hold.\n\nReason:\n'+why+'\n\nWhat happens next:\n1. '+(STEP[o.reason]||'Visit the '+on+' office.')+'\n2. The office updates your record. Your status changes once they sign off or the next import runs.\n3. Check your dashboard again to see the new status.\n\nThank you for your patience.'})});
+if(c.overall==='CLEARED')n.push({t:'You are cleared',d:'Your clearance slip is ready',body:'Dear '+nm+',\n\nCongratulations! Every office has signed off your clearance.\n\nWhat happens next:\n1. Open your dashboard and select "Get my clearance slip".\n2. Show the QR code to the staff member who asks for it.\n\nThank you.'})}
+else{const s=await api('POST','/clearance/summary',{});
+n.push({t:s.hold+' students on hold',d:s.cleared+' of '+s.total+' students are cleared',body:'Hello '+nm+',\n\n'+s.hold+' of '+s.total+' students are on hold, and '+s.cleared+' are cleared.\n\nWhat to do:\n1. Open the Staff desk and look up a student by ID.\n2. Check the records for your office.\n3. Sign off students whose issues are resolved.\n\nThank you.'});
+if(u.role==='admin'){const v=await api('GET','/audit-log?verify=true&size=1');
+if(v.chain_valid===false)n.push({t:'Audit chain is broken',d:'Entry '+v.first_bad_audit_id+' does not match',body:'Hello '+nm+',\n\nThe audit log check found that entry '+v.first_bad_audit_id+' (or an entry before it) was changed, removed or re-ordered.\n\nWhat to do:\n1. Open the Audit log page.\n2. Report this to the security engineer.\n\nThank you.'})}}
 return n}
 function bell(u){const key='seen_'+u.username,id=i=>i.t+'|'+i.d;let items=[],tab='all';
 const seenSet=()=>{try{return new Set(JSON.parse(localStorage[key]||'[]'))}catch(e){return new Set()}},save=s=>{try{localStorage[key]=JSON.stringify([...s])}catch(e){}};
