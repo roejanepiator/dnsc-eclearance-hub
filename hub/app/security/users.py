@@ -4,7 +4,7 @@ from datetime import timedelta
 from . import clock
 from .audit import add_audit_event
 from .passwords import DEFAULT_ITERATIONS, hash_password, needs_rehash, verify_dummy, verify_password
-from .validators import (ValidationError, validate_office_code, validate_password, validate_role,
+from .validators import (ValidationError, validate_staff_office_code, validate_password, validate_role,
                          validate_student_id, validate_username)
 
 MAX_FAILED_ATTEMPTS = 5
@@ -47,7 +47,7 @@ def create_user(conn, username, password, role, office_code=None, student_id=Non
     validate_password(password)
     validate_role(role)
     if role == "staff":
-        validate_office_code(office_code, "office_code")
+        validate_staff_office_code(office_code, "office_code")
     elif office_code is not None:
         raise ValidationError("office_code", "only staff accounts have an office")
     if role == "student":

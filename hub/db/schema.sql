@@ -40,6 +40,12 @@ CREATE TABLE students (
     synced_at      TEXT NOT NULL
 );
 
+-- Staff account offices are separate from the three offices that issue clearance.
+CREATE TABLE staff_offices (
+    code TEXT PRIMARY KEY CHECK (code IN ('LIBRARY','ACCOUNTING','STUDENT_AFFAIRS','REGISTRAR')),
+    name TEXT NOT NULL
+);
+
 -- ---------------------------------------------------------------
 -- Users and login (R11, R12)
 -- ---------------------------------------------------------------
@@ -48,7 +54,7 @@ CREATE TABLE users (
     username        TEXT NOT NULL UNIQUE,
     password_hash   TEXT NOT NULL,                 -- bcrypt/argon2 output, never plaintext
     role            TEXT NOT NULL CHECK (role IN ('student','staff','admin')),
-    office_code     TEXT REFERENCES offices(code), -- required for staff, NULL otherwise
+    office_code     TEXT REFERENCES staff_offices(code), -- required for staff, NULL otherwise
     student_id      TEXT REFERENCES students(student_id), -- required for student accounts
     is_active       INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0,1)),
     failed_attempts INTEGER NOT NULL DEFAULT 0,
@@ -95,7 +101,8 @@ CREATE TABLE library_records (
     unreturned_books  INTEGER NOT NULL DEFAULT 0 CHECK (unreturned_books >= 0),
     unpaid_fines      INTEGER NOT NULL DEFAULT 0 CHECK (unpaid_fines >= 0),   -- centavos
     last_borrowed     TEXT,
-    import_id         INTEGER NOT NULL REFERENCES import_files(import_id)
+    import_id         INTEGER NOT NULL REFERENCES import_files(import_id),
+    UNIQUE (student_id)
 );
 
 CREATE TABLE accounting_records (
@@ -236,6 +243,12 @@ INSERT INTO offices (code, name) VALUES
     ('LIBRARY','Library'),
     ('ACCOUNTING','Accounting'),
     ('STUDENT_AFFAIRS','Student Affairs');
+
+INSERT INTO staff_offices (code, name) VALUES
+    ('LIBRARY','Library'),
+    ('ACCOUNTING','Accounting'),
+    ('STUDENT_AFFAIRS','Student Affairs'),
+    ('REGISTRAR','Registrar');
 
 -- Verify these against the Registrar program names; BSHM intentionally left unmapped (reject).
 INSERT INTO program_crosswalk (source, source_code, registrar_code) VALUES

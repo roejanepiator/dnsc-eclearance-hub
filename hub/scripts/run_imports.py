@@ -56,7 +56,7 @@ def print_summary(summary):
 
 def get_key(which):
     from app.config import settings                         # needs .env; imported only when used
-    return settings.starter_hmac_key if which == "starter" else settings.hmac_signing_key
+    return settings.starter_hmac_key if which == "starter" else (settings.import_hmac_key or settings.hmac_signing_key)
 
 
 def run_demo(key):
@@ -116,6 +116,8 @@ def main():
                         help="starter = STARTER_HMAC_KEY (instructor's sample files); signing = HMAC_SIGNING_KEY")
     parser.add_argument("--reconcile", action="store_true",
                         help="only re-check the import counts against the database (read-only)")
+    parser.add_argument("--skip-registrar-sync", action="store_true",
+                        help="skip the Registrar API refresh (use only when the masterlist is already current)")
     parser.add_argument("--demo", action="store_true", help="practice run in hub/demo_run/ (nothing real is moved)")
     args = parser.parse_args()
 
@@ -128,10 +130,12 @@ def main():
         return run_demo(key)
 
     if args.db is None:
-        from app.db import DB_PATH
+        from app.db import DB_PATH, init_db
         args.db = DB_PATH
+        if not Path(args.db).exists():
+            init_db()
     if not Path(args.db).exists():
-        print(f"Database not found: {args.db}\nStart the Hub once (uvicorn app.main:app) or pass --db.")
+        print(f"Database not found: {args.db}\nInitialize the Hub database first or pass a valid --db path.")
         return 2
     conn = open_db(args.db)
     missing = missing_tables(conn)
@@ -144,6 +148,33 @@ def main():
         conn.close()
         print(format_report(report))
         return 0 if report["ok"] else 1
+
+    if not args.skip_registrar_sync:
+        try:
+            from app.registrar_client import RegistrarClient
+            from app.schemas import StudentCreate
+            from app.db import sync_students
+            from app.clearance import recompute_with_audit
+            from app.security.audit import add_audit_event
+
+            registrar_rows = RegistrarClient().get_all_students(size=20)
+            cleaned = [StudentCreate.model_validate(row).model_dump(exclude={"academic_term"})
+                       for row in registrar_rows]
+            with conn:
+                stats = sync_students(conn, cleaned)
+                recompute_with_audit(conn, student_ids=stats["inserted_ids"] | stats["status_changed"])
+                add_audit_event(conn, "REGISTRAR_SYNC", None, "system", "registrar", None, None,
+                                f"records={len(cleaned)} inserted={stats['inserted']} "
+                                f"updated={stats['updated']} unchanged={stats['unchanged']}")
+            print("Registrar sync: "
+                  f"received={len(cleaned)} inserted={stats['inserted']} "
+                  f"updated={stats['updated']} unchanged={stats['unchanged']}")
+        except Exception as exc:
+            conn.close()
+            print(f"Registrar synchronization failed: {type(exc).__name__}: {exc}")
+            print("Start the mock Registrar API, check REGISTRAR_API_KEY, or rerun with --skip-registrar-sync.")
+            return 2
+
     summary = run_drop_folder(conn, args.drop, args.archive, args.logs, args.reports, key, echo=False)
     conn.close()
     print_summary(summary)

@@ -1,8 +1,8 @@
 """Per-purpose signing keys (R13). Nothing is hard-coded: the root secret comes from .env.
 
-Tokens, slips and the audit log each get their own key derived from APP_SECRET_KEY, so a leak or
-a mistake in one place cannot be replayed against another. HMAC_SIGNING_KEY is deliberately NOT
-used here: it is shared with the office systems that sign the import manifests.
+JWTs and the audit log use purpose-specific keys derived from APP_SECRET_KEY. R15 clearance
+slips use the dedicated HMAC_SIGNING_KEY specified by the API contract; import manifests may
+use IMPORT_HMAC_KEY (falling back to HMAC_SIGNING_KEY when no separate key is configured).
 """
 import hashlib
 import hmac

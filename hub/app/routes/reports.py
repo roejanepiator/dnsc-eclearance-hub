@@ -4,18 +4,23 @@ from fastapi.responses import Response
 
 from ..db import get_db
 from ..security.audit import add_audit_event
-from ..security.deps import client_ip, require_roles
+from ..security.deps import client_ip, get_current_user
+from ..security.roles import can_export_reports
 from ..security.validators import (ValidationError, validate_program_code, validate_query_params,
                                    validate_report_format, validate_status)
 
 router = APIRouter(prefix="/api/v1/reports", tags=["Reports"])
 
-# Admin only for now: the schema has no REGISTRAR office, so a Registrar staff login is an admin account.
 _QUERY = {"format": validate_report_format, "overall": validate_status, "program": validate_program_code}
 
 
 @router.get("/clearance")
-def clearance_report(request: Request, user=Depends(require_roles("admin"))):
+def clearance_report(request: Request, user=Depends(get_current_user)):
+    if not can_export_reports(user):
+        with get_db() as conn:
+            add_audit_event(conn, "ACCESS_DENIED", user["user_id"], user["role"], "endpoint",
+                            None, client_ip(request), f"{request.method} {request.url.path}")
+        raise HTTPException(403, "Only Registrar staff or an admin may export reports")
     try:
         q = validate_query_params(request.query_params, _QUERY)
         if "format" not in q:

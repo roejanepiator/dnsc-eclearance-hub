@@ -98,21 +98,60 @@ def recompute(conn, student_ids=None, changed=None, now=None):
             
         for office, (new_status, new_reason) in computed.items():
             old = existing.get(office)
+            # LOA is a hard policy override: a prior MANUAL sign-off can never make an
+            # LOA student eligible for clearance or a slip.
             if old and old[3] == "MANUAL":
-                if student_id not in changed.get(office, ()):
+                if status != "LOA" and student_id not in changed.get(office, ()):
                     continue
                 replaced.append({"student_id": student_id, "office": office,
                                  "manual_status": old[1], "manual_reason": old[2],
                                  "new_status": new_status, "new_reason": new_reason})
-            elif old and old[1] == new_status and old[2] == new_reason:
+            elif old and old[1] == new_status and old[2] == new_reason and old[3] == "AUTO":
                 continue
-            
-            # WE ADDED: academic_term to the INSERT
+
             conn.execute(
-                "INSERT OR REPLACE INTO clearance_status "
-                "(student_id, office_code, academic_term, status, reason, source, updated_by, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, 'AUTO', NULL, ?)",
+                """INSERT INTO clearance_status
+                   (student_id, office_code, academic_term, status, reason, source, updated_by, updated_at)
+                   VALUES (?, ?, ?, ?, ?, 'AUTO', NULL, ?)
+                   ON CONFLICT(student_id, office_code, academic_term) DO UPDATE SET
+                       status = excluded.status,
+                       reason = excluded.reason,
+                       source = 'AUTO',
+                       updated_by = NULL,
+                       updated_at = excluded.updated_at""",
                 (student_id, office, term, new_status, new_reason, now))
+    return replaced
+
+
+def recompute_with_audit(conn, student_ids=None, changed=None, now=None):
+    """Recompute statuses, audit replaced manual decisions, and revoke stale slips.
+
+    Call this from importer/synchronization transactions after source data has changed.
+    """
+    from .security.audit import add_audit_event
+    from .security.slips import revoke_slips_for_student
+
+    replaced = recompute(conn, student_ids=student_ids, changed=changed, now=now)
+    for item in replaced:
+        add_audit_event(
+            conn, "MANUAL_DECISION_REPLACED", None, "system", "student", item["student_id"], None,
+            f"office={item['office']} old={item['manual_status']}:{item['manual_reason']} "
+            f"new={item['new_status']}:{item['new_reason']}", now=now,
+        )
+
+    query = "SELECT DISTINCT student_id FROM clearance_slips WHERE revoked = 0"
+    params = ()
+    if student_ids is not None:
+        wanted = sorted(set(student_ids))
+        if not wanted:
+            return replaced
+        placeholders = ",".join("?" for _ in wanted)
+        query += f" AND student_id IN ({placeholders})"
+        params = tuple(wanted)
+    for (sid,) in conn.execute(query, params).fetchall():
+        data = get_clearance(conn, sid)
+        if data is None or data["overall_status"] != "CLEARED":
+            revoke_slips_for_student(conn, sid)
     return replaced
 
 # --------------------------------------------------------------------------- reading
@@ -128,8 +167,11 @@ def get_clearance(conn, student_id, student_status=None, academic_term=None):
     saved = {r[0]: r for r in conn.execute(
         "SELECT office_code, status, reason, updated_at FROM clearance_status WHERE student_id = ? AND academic_term = ?",
         (student_id, term))}
-        
+
     computed = compute_student_offices(conn, student_id, student_status, term, load_conflicts(conn))
+    # Team decision 1: LOA means HOLD at every office, regardless of stale/manual rows.
+    if student_status == "LOA":
+        saved = {}
     offices = []
     for office in OFFICES:
         if office in saved:
@@ -144,18 +186,29 @@ def get_clearance(conn, student_id, student_status=None, academic_term=None):
             "offices": offices, "academic_term": term}
 
 def clearance_summary(conn, now=None, program=None):
-    """Counts for GET /clearance/summary."""
-    total_students = conn.execute("SELECT COUNT(*) FROM students").fetchone()[0]
-    cleared = conn.execute("SELECT COUNT(*) FROM clearance_overall WHERE overall_status = 'CLEARED'").fetchone()[0]
+    """Counts for GET /clearance/summary for the active academic term only."""
+    term = current_term(conn)
+    where = " WHERE program_code = ?" if program else ""
+    params = (program,) if program else ()
+    total_students = conn.execute("SELECT COUNT(*) FROM students" + where, params).fetchone()[0]
+    cleared = conn.execute(
+        "SELECT COUNT(*) FROM clearance_overall co JOIN students s USING(student_id) "
+        "WHERE co.overall_status = 'CLEARED'" + (" AND s.program_code = ?" if program else ""),
+        params,
+    ).fetchone()[0]
     by_office = {office: {"cleared": 0, "hold": 0} for office in OFFICES}
-    for office, status, count in conn.execute(
-            "SELECT office_code, status, COUNT(*) FROM clearance_status GROUP BY office_code, status"):
+    office_sql = (
+        "SELECT c.office_code, c.status, COUNT(*) FROM clearance_status c "
+        "JOIN students s ON s.student_id = c.student_id "
+        "WHERE c.academic_term = ?" + (" AND s.program_code = ?" if program else "") +
+        " GROUP BY c.office_code, c.status"
+    )
+    for office, status, count in conn.execute(office_sql, (term,) + params):
         if office in by_office:
             by_office[office][status.lower()] = count
-            
+
     hold = total_students - cleared
-    # WE ADDED: total and no_record to keep your route happy
-    return {"total_students": total_students, "total": total_students, "cleared": cleared, 
+    return {"total_students": total_students, "total": total_students, "cleared": cleared,
             "hold": hold, "no_record": 0, "by_office": by_office, "as_of": now or now_iso()}
 
 def evaluate_clearance(*args, **kwargs):

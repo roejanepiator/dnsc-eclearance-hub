@@ -9,7 +9,8 @@ import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from ..clearance import OFFICES, recompute
+from ..clearance import OFFICES, recompute_with_audit
+from ..security.audit import add_audit_event
 from ..exports import write_hold_summaries
 from .reconcile import reconcile
 from .service import ImportBlocked, import_file
@@ -81,7 +82,7 @@ def _count_holds(conn):
 
 
 def run_drop_folder(conn, drop_dir, archive_dir, log_dir, reports_dir, key,
-                    now=None, job_name="nightly_import", echo=False):
+                    now=None, job_name="nightly_import", echo=False, existing_run_id=None):
     """Process everything in the drop folder once. Returns the summary dict (also saved in job_runs)."""
     now = now or datetime.now(MANILA)
     stamp, day = now.strftime("%Y%m%d_%H%M%S"), now.strftime("%Y-%m-%d")
@@ -89,9 +90,16 @@ def run_drop_folder(conn, drop_dir, archive_dir, log_dir, reports_dir, key,
     started = now.isoformat(timespec="seconds")
 
     with conn:
-        run_id = conn.execute(
-            "INSERT INTO job_runs (job_name, started_at, status) VALUES (?, ?, 'RUNNING')",
-            (job_name, started)).lastrowid
+        if existing_run_id is None:
+            run_id = conn.execute(
+                "INSERT INTO job_runs (job_name, started_at, status) VALUES (?, ?, 'RUNNING')",
+                (job_name, started)).lastrowid
+        else:
+            run_id = existing_run_id
+            conn.execute(
+                "UPDATE job_runs SET job_name = ?, started_at = ?, finished_at = NULL, "
+                "status = 'RUNNING', summary_json = NULL WHERE run_id = ?",
+                (job_name, started, run_id))
     log.info(f"run {run_id} started ({job_name}), drop folder: {Path(drop_dir).name}")
 
     files, errors, blocked = [], 0, None
@@ -115,10 +123,13 @@ def run_drop_folder(conn, drop_dir, archive_dir, log_dir, reports_dir, key,
             _archive(path, Path(archive_dir) / day, log)
         else:
             log.error(f"{path.name}: REJECTED reason={result['reject_reason']} (IMPORT_REJECTED)")
+            with conn:
+                add_audit_event(conn, "IMPORT_REJECTED", None, "system", "import", None, None,
+                                f"file={path.name} reason={result['reject_reason']}", now=now)
             _archive(path, Path(archive_dir) / "rejected" / day, log)
         for replaced in result["replaced_manual"]:
             log.info(f"{path.name}: manual {replaced['office']} decision replaced by new data "
-                     f"(needs audit entry)")
+                     f"and recorded in the audit chain")
         files.append({"name": path.name, "source": source, "status": result["status"],
                       "reject_reason": result["reject_reason"], "accepted_rows": result["accepted_rows"],
                       "rejected_rows": result["rejected_rows"]})
@@ -126,7 +137,7 @@ def run_drop_folder(conn, drop_dir, archive_dir, log_dir, reports_dir, key,
     reports = {}
     if blocked is None:
         with conn:
-            recompute(conn, now=started)                  # also picks up affairs changes
+            recompute_with_audit(conn, now=started)       # also picks up Affairs changes and revokes stale slips
         reports = write_hold_summaries(conn, reports_dir, day)
     holds, overall = _count_holds(conn)
 

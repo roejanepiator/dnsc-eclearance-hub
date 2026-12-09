@@ -93,7 +93,7 @@ idIn.addEventListener('keydown',e=>{if(e.key==='Enter')openBtn.click()});
 idIn.addEventListener('input',()=>{idField.clear();if(chosen&&(!idIn.value.startsWith(chosen.slice(0,5))||!idIn.value)){chosen=null;idField.setHint('')}});
 
 /* ===== 3. Add Student Affairs record (Student Affairs staff and admin) =====
-   POST /api/v1/affairs/records exists in app/routes/affairs.py, but main.py does not include that router yet,
+   POST /api/v1/affairs/records is served by the Hub Student Affairs router.
    so the Hub answers 404 for now. The form is ready and will work as soon as the router is added. */
 const affairs=(()=>{
   const iIn=h('input',{placeholder:ID_PLACEHOLDER,autocomplete:'off',inputmode:'numeric',maxlength:10}),
@@ -125,14 +125,14 @@ const affairs=(()=>{
    That list has the Registrar enrollment status but no clearance status. A clearance status column and the status filter
    appear as soon as the rows carry one:
      - automatically, when the Hub adds "overall" to /students (see the backend notes), or
-     - for admin, when "Show clearance status" is pressed. This reads GET /api/v1/reports/clearance?format=json, which the Hub
+     - for admin or Registrar staff, when "Show clearance status" is pressed. This reads GET /api/v1/reports/clearance?format=json, which the Hub
        records in the audit log as one report export. It is a button, not automatic, so opening this page never adds an
        export entry that nobody asked for. */
-const isAdmin=u.role==='admin';
+const isAdmin=u.role==='admin',canExportReports=isAdmin||(u.role==='staff'&&u.office==='REGISTRAR');
 const q=h('input',{type:'search',placeholder:'Search by name or program','aria-label':'Search students by name or program'});
 const progSel=h('select',{'aria-label':'Filter by program'},h('option',{value:''},'All programs'));
 const statusSel=h('select',{'aria-label':'Filter by clearance status',hidden:true},...[['','All statuses'],['CLEARED','Cleared'],['HOLD','On hold']].map(([v,t])=>h('option',{value:v},t)));
-const statusBtn=isAdmin?h('button',{class:'btn out',type:'button',title:'Reads the clearance report. The Hub records one report export in the audit log.',onclick:()=>busy(statusBtn,loadStatuses)},icon('shield-check'),'Show clearance status'):null;
+const statusBtn=canExportReports?h('button',{class:'btn out',type:'button',title:'Reads the clearance report. The Hub records one report export in the audit log.',onclick:()=>busy(statusBtn,loadStatuses)},icon('shield-check'),'Show clearance status'):null;
 const sortState={key:'name',dir:'asc'};   // default: names A to Z
 const colsFor=withStatus=>[
   {key:'name',label:'Name',type:'text'},
@@ -188,7 +188,7 @@ async function load(){
     draw()}
   catch(e){listSk.remove();toast(e.message,'error');stats.replaceChildren();empty.replaceChildren(icon('alert'),h('p',{},e.message),h('button',{class:'btn sec sm',type:'button',onclick:()=>location.reload()},icon('refresh'),'Try again'));empty.hidden=false;tw.hidden=pager.hidden=kit.bar.hidden=true}}
 
-/* Admin only: read the clearance report once and match each row by masked ID + program + year (the report carries the same three).
+/* Admin or Registrar staff: read the clearance report once and match each row by masked ID + program + year (the report carries the same three).
    A row that cannot be matched to exactly one student is left blank instead of guessed. */
 async function loadStatuses(){
   try{const r=await api('GET','/reports/clearance?format=json'),key=x=>x.student_id+'|'+x.program_code+'|'+x.year_level,by=new Map();
@@ -218,7 +218,7 @@ $('#app').replaceChildren(
   u.office==='STUDENT_AFFAIRS'||u.role==='admin'?affairs:'',
   h('section',{class:'card'},
     h('h2',{},icon('users'),'Student list'),
-    h('p',{class:'card-desc'},isAdmin?'The list shows each student\u2019s Registrar enrollment status. Press Show clearance status to add the clearance column and filter; the Hub records that as one report export in the audit log.':'This list shows the Registrar enrollment status. To see a student\u2019s clearance status, open the record by full student ID above.'),
+    h('p',{class:'card-desc'},canExportReports?'The list shows each student\u2019s Registrar enrollment status. Press Show clearance status to add the clearance column and filter; the Hub records that as one report export in the audit log.':'This list shows the Registrar enrollment status. To see a student\u2019s clearance status, open the record by full student ID above.'),
     h('div',{class:'toolbar'},h('div',{class:'searchbox'},icon('search'),q),statusSel,progSel,...(statusBtn?[statusBtn]:[])),
     listBox));
 load()})();

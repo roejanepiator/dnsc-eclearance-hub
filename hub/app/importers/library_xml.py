@@ -113,7 +113,7 @@ def parse_library_xml(data, registrar_ids):
     kept, duplicate_rejects = resolve_duplicates(
         valid_rows,
         key_of=lambda r: r["student_id"],
-        compare_of=lambda r: (r["unreturned_books"], r["unpaid_fines"]),
+        compare_of=lambda r: (r["unreturned_books"], r["unpaid_fines"], r["last_borrowed"]),
     )
     result.accepted = kept
     result.rejects.extend(duplicate_rejects)

@@ -1,54 +1,58 @@
+"""DNSC e-Clearance Hub API application entry point."""
+from contextlib import asynccontextmanager
 from pathlib import Path
+
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from .routes import students, clearance, auth, affairs
 from .db import init_db
+from .routes import (audit, auth, affairs, clearance, deadline, imports, reports, slips, students)
 
-app = FastAPI(title="DNSC e-Clearance Hub")
+@asynccontextmanager
+async def lifespan(_app):
+    init_db()
+    yield
+
+
+app = FastAPI(title="DNSC e-Clearance Hub", version="1.0.0", lifespan=lifespan)
 CLIENT_DIR = Path(__file__).resolve().parent.parent / "client"
 
-@app.on_event("startup")
-def startup():
-    init_db()
 
-# ─── API Routes ───
+# All client access to project data goes through the Hub REST API.
 app.include_router(students.router, prefix="/api/v1/students", tags=["Students"])
 app.include_router(clearance.router)
 app.include_router(auth.router)
-app.include_router(affairs.router) # <--- THIS FIXES THE 404
+app.include_router(affairs.router)
+app.include_router(slips.router)
+app.include_router(deadline.router)
+app.include_router(imports.router)
+app.include_router(reports.router)
+app.include_router(audit.router)
 
-# ─── Stubs for Elena's QA ───
-@app.post("/api/v1/auth/logout", tags=["Auth"])
-def logout(): return {"ok": True, "message": "Logged out"}
-
-@app.get("/api/v1/deadline", tags=["System"])
-def get_deadline(): return {"final_deadline": "2026-12-14"}
-
-@app.get("/api/v1/imports", tags=["System"])
-def get_imports(): return {"data": []}
-
-@app.post("/api/v1/imports/run", tags=["System"])
-def run_import(): return {"status": "RUNNING"}
-
-# ─── Frontend & Health ───
 app.mount("/client", StaticFiles(directory=CLIENT_DIR, html=True), name="client")
 
+
 @app.get("/", include_in_schema=False)
-def home(): return RedirectResponse("/client/index.html")
+def home():
+    return RedirectResponse("/client/index.html")
+
 
 @app.get("/health", tags=["System"])
-def health_check(): return {"status": "ok"}
+def health_check():
+    return {"status": "ok"}
 
-# ─── Error Handlers ───
+
 @app.exception_handler(StarletteHTTPException)
 async def http_exception_handler(request: Request, exc):
-    return JSONResponse(status_code=exc.status_code, content={"detail": [{"loc": [], "msg": exc.detail, "type": f"HTTP_{exc.status_code}"}]})
+    return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail},
+                        headers=exc.headers)
+
 
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc):
-    errors = [{"loc": list(err["loc"]), "msg": err["msg"], "type": err["type"]} for err in exc.errors()]
+    errors = [{"loc": list(err["loc"]), "msg": err["msg"], "type": err["type"]}
+              for err in exc.errors()]
     return JSONResponse(status_code=422, content={"detail": errors})

@@ -94,10 +94,12 @@ def verify_slip(conn, slip_id, now=None, key=None):
 
 
 def revoke_slips_for_student(conn, student_id):
-    """Called when a HOLD is set: earlier slips for this student stop verifying."""
-    with conn:
-        cur = conn.execute("UPDATE clearance_slips SET revoked = 1 WHERE student_id = ? AND revoked = 0",
-                           (student_id,))
+    """Called when a HOLD is set: earlier slips stop verifying.
+
+    The caller owns the transaction; this helper deliberately does not commit.
+    """
+    cur = conn.execute("UPDATE clearance_slips SET revoked = 1 WHERE student_id = ? AND revoked = 0",
+                       (student_id,))
     return cur.rowcount
 
 

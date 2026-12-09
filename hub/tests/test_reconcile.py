@@ -4,6 +4,9 @@ Each test builds a throw-away in-memory database, so the real Hub database is ne
 """
 import json
 import re
+import sqlite3
+
+import pytest
 import tempfile
 
 from app.clearance import clearance_summary
@@ -77,11 +80,12 @@ def test_orphan_record_is_found():
     assert status_of(reconcile(conn), "all records belong") == "FAIL"
 
 
-def test_two_library_records_for_one_student_are_found():
+def test_database_rejects_two_library_records_for_one_student():
     conn = starter_db()
-    conn.execute("INSERT INTO library_records (card_no, student_id, unreturned_books, unpaid_fines, last_borrowed, import_id) "
-                 "VALUES ('LIB-DUP', '2026-19950', 0, 0, NULL, 1)")
-    assert status_of(reconcile(conn), "one Library record per student") == "FAIL"
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO library_records (card_no, student_id, unreturned_books, unpaid_fines, last_borrowed, import_id) "
+                     "VALUES ('LIB-DUP', '2026-19950', 0, 0, NULL, 1)")
+    assert status_of(reconcile(conn), "one Library record per student") == "PASS"
 
 
 def test_a_missing_office_status_is_found():

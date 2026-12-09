@@ -39,7 +39,12 @@ def add_audit_event(conn, action, actor_user=None, actor_role=None, target_type=
         target_id = mask_student_id(target_id)
     if details is not None:
         details = mask_ids_in_text(str(details))[:500]
-    row = {"ts": clock.iso(now or clock.now()), "actor_user": actor_user, "actor_role": actor_role,
+    if isinstance(now, str):
+        # Import jobs already carry an ISO timestamp string; preserve that exact job time.
+        timestamp = clock.parse(now).astimezone(clock.PH_TZ).isoformat(timespec="seconds")
+    else:
+        timestamp = clock.iso(now or clock.now())
+    row = {"ts": timestamp, "actor_user": actor_user, "actor_role": actor_role,
            "action": action, "target_type": target_type, "target_id": target_id,
            "ip_address": ip_address, "details": details}
     own_txn = not conn.in_transaction

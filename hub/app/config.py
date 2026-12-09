@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     registrar_api_key: str
     registrar_base_url: str = "http://127.0.0.1:8001/api/v1"
     hmac_signing_key: str
+    import_hmac_key: str | None = None  # optional: set to starter key only for local fixture demonstrations
     app_secret_key: str
     starter_hmac_key: str
     public_base_url: str = ""      # optional, e.g. https://clearance.dnsc.edu.ph (used inside slip QR codes)
