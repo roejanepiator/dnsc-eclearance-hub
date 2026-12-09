@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Admin · DNSC e-Clearance</title>
+<title>Audit log · DNSC e-Clearance</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap">
 <link rel="stylesheet" href="css/styles.css">
@@ -17,9 +17,8 @@
 (async()=>{
 const u=await guard(['admin']);if(!u)return;
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches,wait=ms=>new Promise(r=>setTimeout(r,reduced?0:ms));
-let tab='imports',token=0,first=true;
-const impSort={key:'filename',dir:'desc'},audSort={key:'ts',dir:'desc'};   // each tab remembers its own sort
-const cache={};          // data kept after the first load, so switching tabs is instant and never blank
+let tab='all',token=0,first=true,data=null;
+const sortState={key:'ts',dir:'desc'};          // newest first; the sort choice is kept while you switch tabs
 
 const inner=h('div',{class:'swap-in'},h('div',{class:'sk'})),out=h('div',{class:'swap'},inner);
 
@@ -36,53 +35,70 @@ async function show(node){
 const empty=t=>h('div',{class:'empty'},icon('inbox'),h('p',{},t));
 const fail=(e,retry)=>h('div',{class:'empty'},icon('alert'),h('p',{},e.message),h('button',{class:'btn sec sm',type:'button',onclick:retry},icon('refresh'),'Try again'));
 
-const fetchers={
-  imports:()=>api('GET','/imports'),
-  audit:()=>Promise.all([api('GET','/audit-log'),api('GET','/audit-log?verify=true')]).then(([r,v])=>({r,v}))};
+/* The tabs filter the audit log by kind of event. Action names are the ones the Hub writes (see AUDIT_ACTION in ui.js). */
+const TABS=[['all','All activity','shield-check',null,'No audit log entries yet.'],
+  ['clearance','Clearance changes','clipboard',['SIGN_OFF','SET_HOLD'],'No clearance changes have been recorded yet.'],
+  ['signins','Sign-ins','user',['LOGIN_OK','LOGIN_FAIL','LOGIN_LOCKED'],'No sign-in events have been recorded yet.'],
+  ['security','Security alerts','alert',['ACCESS_DENIED','SLIP_VERIFY_FAIL'],'No security alerts. That is good news.']];
 
-const views={
-  imports:r=>r.data.length?dataTable({st:impSort,rows:r.data,cols:[
-    {key:'filename',label:'File name',type:'text'},
-    {key:'status',label:'Status',type:'text',cell:i=>badge(i.status)},
-    {key:'reject_reason',label:'Reject reason',type:'text',get:i=>importWhy(i.reject_reason),cell:i=>i.reject_reason?h('span',{title:i.reject_reason},importWhy(i.reject_reason)):null},
-    {key:'accepted_rows',label:'Accepted rows',type:'num'},
-    {key:'rejected_rows',label:'Rejected rows',type:'num'}]}):empty('No import records yet.'),
-  audit:({r,v})=>h('div',{},
-    h('p',{class:'integrity'},h('span',{class:'badge '+(v.chain_valid?'ok':'bad')},icon(v.chain_valid?'check-circle':'x-circle'),v.chain_valid?'Audit chain intact':'Audit chain broken')),
-    r.data.length?dataTable({st:audSort,rows:r.data,cols:[
-      {key:'ts',label:'Date and time',type:'date',cell:a=>fmt(a.ts)},
-      {key:'actor_role',label:'Role',type:'text',get:a=>roleName(a.actor_role),cell:a=>roleName(a.actor_role)},
-      {key:'action',label:'Action',type:'text',get:a=>actionLabel(a.action),cell:a=>a.action?h('span',{title:a.action},actionLabel(a.action)):null},
-      {key:'target_id',label:'Target',type:'text'}]}):empty('No audit log entries yet.'))};
+/* GET /api/v1/audit-log?page=&size=  (admin only, newest first)  and  ?verify=true  which re-checks the hash chain. */
+async function loadData(){
+  const [all,v]=await Promise.all([apiAll('/audit-log'),api('GET','/audit-log?verify=true&size=1')]);
+  return{rows:all.data,total:all.total,capped:all.capped,chain:v.chain_valid,badId:v.first_bad_audit_id}}
 
-/* Open a tab. If we already have its data we show it at once and refresh quietly in the background.
-   If not, the old content stays on screen (slightly dimmed) until the new content is ready. */
-async function go(t,force){
-  const my=++token;if(force)delete cache[t];
-  if(cache[t]){
-    out.classList.remove('loading');await show(views[t](cache[t]));
-    fetchers[t]().then(async d=>{const same=JSON.stringify(d)===JSON.stringify(cache[t]);cache[t]=d;if(!same&&my===token)await show(views[t](d))}).catch(()=>{});
-    return}
-  out.classList.add('loading');
-  try{const d=await fetchers[t]();cache[t]=d;if(my!==token)return;out.classList.remove('loading');await show(views[t](d))}
-  catch(e){if(my!==token)return;out.classList.remove('loading');await show(fail(e,()=>go(t,true)));toast(e.message,'error')}
-  // warm up the other tab so the first switch is instant too
-  const other=t==='imports'?'audit':'imports';if(!cache[other])fetchers[other]().then(d=>{cache[other]=d}).catch(()=>{})}
+/* ----- Search -----
+   The Hub has no search parameter for the audit log, so the search runs here over every entry that was loaded (all pages, up to 1000),
+   together with the tab you are on. Each word you type must be found somewhere in the entry (any order), in: the role, the action
+   (code or plain name), the target, the details text and the date (as shown, as 2026-12-09, or as a month name). A full student ID
+   such as 2023-59928 also finds entries stored in the masked form 2023-***28. Nothing new is shown: only what the Hub already sent. */
+let query='';
+const maskTok=s=>/^\d{4}-\d{5}$/.test(s)?s.slice(0,4)+'-***'+s.slice(-2):s;
+function hay(a){const d=new Date(a.ts),ok=!isNaN(d);
+  return [fmt(a.ts),a.ts,ok?d.toLocaleDateString('en-PH',{year:'numeric',month:'long',day:'numeric',weekday:'long'}):'',a.actor_role?roleName(a.actor_role):'',a.actor_role,
+    a.actor_user!=null?'user '+a.actor_user:'',a.action,actionLabel(a.action),String(a.action||'').replace(/_/g,' '),a.target_type,a.target_id,a.details].filter(Boolean).join(' | ').toLowerCase()}
+const tokens=s=>s.toLowerCase().split(/\s+/).filter(Boolean);
+const hit=(a,tk)=>{const H=a._h||(a._h=hay(a));return tk.every(w=>H.includes(w)||H.includes(maskTok(w)))};
+
+function view(){
+  const t=TABS.find(x=>x[0]===tab),base=t[3]?data.rows.filter(r=>t[3].includes(r.action)):data.rows;
+  const chain=h('p',{class:'integrity'},h('span',{class:'badge '+(data.chain?'ok':'bad')},icon(data.chain?'check-circle':'x-circle'),data.chain?'Audit chain intact':'Audit chain broken'+(data.badId?' (entry '+data.badId+')':'')));
+  const input=h('input',{type:'search',value:query,maxlength:80,autocomplete:'off',placeholder:'Search role, action, student ID, details or date','aria-label':'Search the audit log'}),
+        count=h('span',{class:'count','aria-live':'polite'}),holder=h('div');
+  const cols=[
+    {key:'ts',label:'Date and time',type:'date',cell:a=>fmt(a.ts)},
+    {key:'actor_role',label:'Role',type:'text',get:a=>a.actor_role?roleName(a.actor_role):null,cell:a=>a.actor_role?roleName(a.actor_role):null},
+    {key:'action',label:'Action',type:'text',get:a=>actionLabel(a.action),cell:a=>a.action?h('span',{title:a.action},actionLabel(a.action)):null},
+    {key:'target_id',label:'Target',type:'text',cell:a=>a.target_id?h('span',{title:a.target_type||null},a.target_id):null},
+    {key:'details',label:'Details',type:'text'}];
+  function render(){const tk=tokens(query),rows=tk.length?base.filter(a=>hit(a,tk)):base;
+    count.textContent=tk.length?rows.length+' of '+base.length+' entries match':base.length+(base.length===1?' entry':' entries');
+    holder.replaceChildren(rows.length?dataTable({st:sortState,rows,pageSize:15,cols}):h('div',{class:'empty'},icon('inbox'),h('p',{},tk.length?'No audit entries match \u201c'+cleanText(query)+'\u201d. Try fewer words or another spelling.':t[4]),tk.length?h('button',{class:'btn sec sm',type:'button',onclick:()=>{query=input.value='';render();input.focus()}},icon('x'),'Clear search'):''))}
+  let timer;input.oninput=()=>{clearTimeout(timer);timer=setTimeout(()=>{query=input.value;render()},150)};
+  render();
+  return h('div',{},chain,h('div',{class:'auditbar'},h('div',{class:'searchbox'},icon('search'),input),count),holder,
+    data.capped?h('p',{class:'muted',style:'margin:12px 0 0;font-size:13px'},'Showing and searching the latest '+data.rows.length+' of '+data.total+' entries.'):'')}
+
+async function go(force){
+  const my=++token;
+  if(!data||force){out.classList.add('loading');
+    try{const d=await loadData();if(my!==token)return;data=d}
+    catch(e){if(my!==token)return;out.classList.remove('loading');await show(fail(e,()=>go(true)));toast(e.message,'error');return}
+    out.classList.remove('loading')}
+  await show(view())}
 
 const tabs=h('div',{class:'tabs',role:'tablist'});
-const drawTabs=()=>tabs.replaceChildren(...[['imports','Imports','database'],['audit','Audit log','shield-check']].map(([k,t,ic])=>
-  h('button',{type:'button',role:'tab','aria-selected':String(tab===k),onclick:()=>{if(tab===k)return;tab=k;drawTabs();go(k)}},icon(ic),t)));
+const drawTabs=()=>tabs.replaceChildren(...TABS.map(([k,t,ic])=>
+  h('button',{type:'button',role:'tab','aria-selected':String(tab===k),onclick:()=>{if(tab===k)return;tab=k;drawTabs();go()}},icon(ic),t)));
 
-const runBtn=h('button',{class:'btn',type:'button',onclick:()=>confirmAction({title:'Confirm import',message:'Run the import now? The files waiting in the drop folder will be verified and imported.',confirmText:'Run import',tone:'info',run:()=>api('POST','/imports/run')})
-  .then(ok=>{if(ok){toast('Import started','success');delete cache.audit;tab='imports';drawTabs();go('imports',true)}})},icon('play'),'Run import');
+const refresh=h('button',{class:'btn out',type:'button',onclick:()=>busy(refresh,async()=>{await go(true);toast('Audit log updated','success')})},icon('refresh'),'Refresh');
 
 $('#app').replaceChildren(
-  pageHead('Admin','Admin','Review file imports and the audit log of sign-offs and holds.',runBtn),
+  pageHead('Audit log','Audit log','Review sign-ins, clearance changes and security events recorded by the Hub.',refresh),
   h('section',{class:'card'},
     tabs,out,
     // "Reports" is a real button (same style as the other buttons), placed below the list
     h('div',{class:'card-foot'},h('p',{class:'muted'},'Need the clearance report for the Registrar?'),h('a',{class:'btn out',href:'reports.html'},icon('file-text'),'Go to Reports',icon('chevron-right')))));
-drawTabs();go('imports')})();
+drawTabs();go()})();
 </script>
 <span id="app-ready" hidden></span>
 </body>

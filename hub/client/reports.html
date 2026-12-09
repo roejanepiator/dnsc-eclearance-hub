@@ -15,23 +15,30 @@
 <main id="app"></main>
 <script>
 (async()=>{
-const u=await guard(['staff','admin']);if(!u)return;
+const u=await guard(['admin']);if(!u)return;   // the Hub allows report exports for admin accounts only
 
 /* File format choice: three cards that work like radio buttons (keyboard: arrow keys). */
 const FORMATS=[['csv','CSV','Excel compatible','sheet'],['json','JSON','For other systems','braces'],['xml','XML','For other systems','code']];
-let format='csv';
+let format='csv',overall='',program='';
 const tiles=FORMATS.map(([v,t,sub,ic])=>{
   const input=h('input',{type:'radio',name:'fmt',value:v,checked:v===format});
   const tile=h('label',{class:'fmt'+(v===format?' on':'')},input,h('span',{class:'fi'},icon(ic)),h('span',{class:'ft'},h('b',{},t),h('small',{},sub)),h('span',{class:'tick','aria-hidden':'true'},icon('check')));
   input.onchange=()=>{format=v;tiles.forEach(x=>x.classList.toggle('on',x===tile))};
   return tile});
 
+// GET /api/v1/reports/clearance?format=csv|json|xml[&overall=CLEARED|HOLD][&program=CODE]  ->  the file (student IDs are masked by the Hub; every export is written to the audit log)
 const go=h('button',{class:'btn',type:'button',onclick:()=>busy(go,async()=>{
-  try{const b=await api('GET','/reports/clearance?format='+format,null,true),url=URL.createObjectURL(b),
-      a=h('a',{href:url,download:'clearance_report.'+format});
+  try{const b=await api('GET','/reports/clearance?format='+format+(overall?'&overall='+overall:'')+(program?'&program='+encodeURIComponent(program):''),undefined,true),url=URL.createObjectURL(b),
+      a=h('a',{href:url,download:'clearance_report'+(overall?'_'+overall.toLowerCase():'')+(program?'_'+program:'')+'.'+format});
     document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
     toast('Report exported','success')}
   catch(e){toast(e.message,'error')}})},icon('download'),'Export report');
+
+const sel=(label,id,opts,on)=>{const s=h('select',{id},...opts.map(([v,t])=>h('option',{value:v},t)));s.onchange=()=>on(s.value);return{s,el:h('div',{class:'field'},h('label',{for:id},label),s)}};
+const stSel=sel('Clearance status','rp-st',[['','All students'],['CLEARED','Cleared only'],['HOLD','On hold only']],v=>overall=v),
+      pgSel=sel('Program','rp-pg',[['','All programs']],v=>program=v);
+// program codes come from the Hub's own student list (the codes the report filter accepts)
+apiAll('/students').then(r=>[...new Set(r.data.map(x=>x.program_code))].sort().forEach(c=>pgSel.s.append(h('option',{value:c},c)))).catch(()=>{});
 
 $('#app').replaceChildren(
   pageHead('Reports','Reports','Download the clearance report for the Registrar in the format you need.'),
@@ -39,7 +46,8 @@ $('#app').replaceChildren(
     h('div',{class:'rhead'},h('span',{class:'ri'},icon('file-text')),h('div',{},h('h2',{},'Clearance report'),h('p',{},'The report lists every student with the status of each office.'))),
     h('div',{class:'rbody'},
       h('fieldset',{class:'fmts'},h('legend',{},'File format'),...tiles),
-      h('p',{class:'fmsg'},'Select the file format you need.')),
+      h('p',{class:'fmsg'},'Select the file format you need.'),
+      h('div',{class:'fgrid',style:'margin-top:16px'},stSel.el,pgSel.el)),
     h('div',{class:'rfoot'},privacyNote('Student IDs are masked in all exported reports.'),go)))
 })();
 </script>
