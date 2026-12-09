@@ -29,9 +29,17 @@ def _as_user(row):
 
 def public_user(user):
     """What may be sent to a client: never the hash or the lockout counters."""
-    return {"user_id": user["user_id"], "username": user["username"], "role": user["role"],
-            "office": user["office_code"], "student_id": user["student_id"]}
-
+    # Generate a friendly display name from the username (e.g., 'lib.staff' -> 'Lib Staff')
+    display_name = user["username"].replace(".", " ").replace("_", " ").title()
+    
+    return {
+        "user_id": user["user_id"], 
+        "username": user["username"], 
+        "display_name": display_name,  # <--- Added this so the frontend doesn't crash
+        "role": user["role"],
+        "office": user["office_code"], 
+        "student_id": user["student_id"]
+    }
 
 def create_user(conn, username, password, role, office_code=None, student_id=None, now=None,
                 iterations=DEFAULT_ITERATIONS):
