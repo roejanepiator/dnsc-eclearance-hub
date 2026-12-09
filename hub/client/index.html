@@ -65,7 +65,7 @@ $('#f').onsubmit=async ev=>{ev.preventDefault();const err=$('#err'),go=$('#go');
     pwd.value='';
     // save the profile now, so the next page can draw its sidebar immediately (no empty flash after sign-in)
     try{S.me=JSON.stringify(await api('GET','/auth/me'))}catch(e){}
-    location={student:'student.html',staff:'staff.html',admin:'admin.html'}[r.user.role]||'index.html'}
+    location=HOME[r.user.role]||'index.html'}   // HOME (ui.js): student -> My clearance, staff -> Staff desk, admin -> Staff desk
   catch(e){err.textContent=e.message;go.disabled=false;go.classList.remove('loading')}};
 </script>
 <span id="app-ready" hidden></span>

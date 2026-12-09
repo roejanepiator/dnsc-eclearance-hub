@@ -37,14 +37,14 @@ const account=h('section',{class:'card'},
 
 /* ---- Role overview: the same real endpoints the dashboards use ---- */
 const overview=h('section',{class:'card'},h('div',{class:'sk',style:'margin:0'}));
-const ms=(n,k)=>h('div',{class:'ms'},h('div',{class:'n'},n),h('div',{class:'k'},k));
+const ms=(n,k,wide)=>h('div',{class:'ms'+(wide?' wide':'')},h('div',{class:'n'+(wide?' sm':'')},n),h('div',{class:'k'},k));
 
 async function loadOverview(){
   try{
     if(u.role==='student'){
       const c=await api('GET','/clearance/'+encodeURIComponent(u.student_id)),done=c.offices.filter(o=>o.status==='CLEARED').length;
       fill(overview,h('h2',{},icon('shield-check'),'Clearance summary'),
-        h('div',{class:'mstats'},ms(done+' of '+c.offices.length,'Offices cleared'),ms(badge(c.overall),'Overall status'),ms(c.academic_term||'—','Academic term')),
+        h('div',{class:'mstats'},ms(done+' of '+c.offices.length,'Offices cleared'),ms(badge(c.overall),'Overall status'),ms(h('span',{class:'sm'},termLabel(c.academic_term)||'\u2014'),'Academic term',true)),
         h('div',{class:'pactions'},h('a',{class:'btn sec',href:'student.html'},icon('shield-check'),'View my clearance')))}
     else{
       const s=await api('POST','/clearance/summary',{});
@@ -55,7 +55,7 @@ async function loadOverview(){
           u.role==='admin'?h('li',{},icon('shield-check'),h('span',{},'You can also read the audit log and export the clearance report.')):'')];
       if(u.role==='admin'){
         const v=await api('GET','/audit-log?verify=true&size=1').catch(()=>null);
-        if(v)kids.splice(2,0,h('h3',{style:'margin:0 0 10px'},'Audit log'),h('div',{class:'mstats'},ms(h('span',{class:'badge '+(v.chain_valid?'ok':'bad')},icon(v.chain_valid?'check-circle':'x-circle'),v.chain_valid?'Intact':'Broken'),'Audit chain'),ms(v.total,'Recorded events')))}
+        if(v)kids.splice(2,0,h('h3',{style:'margin:0 0 10px'},'Audit log'),h('div',{class:'mstats'},ms(h('span',{class:'badge '+(v.chain_valid?'ok':'bad')},icon(v.chain_valid?'check-circle':'x-circle'),v.chain_valid?'Intact':'Broken'),'Audit chain'),ms(v.total,'Recorded events'),ms(h('span',{class:'sm'},v.data&&v.data[0]?new Date(v.data[0].ts).toLocaleDateString('en-PH',{month:'short',day:'numeric',year:'numeric'}):'\u2014'),'Latest event',false)))}
       kids.push(h('div',{class:'pactions'},h('a',{class:'btn sec',href:'staff.html'},icon('clipboard'),'Open Staff desk'),u.role==='admin'?h('a',{class:'btn out',href:'admin.html'},icon('shield-check'),'Open Audit log'):''));
       fill(overview,...kids)}}
   catch(e){fill(overview,h('h2',{},icon('info'),'Overview'),h('p',{class:'muted'},'Unable to load the overview right now. '+e.message),h('button',{class:'btn sec sm',type:'button',onclick:()=>{overview.replaceChildren(h('div',{class:'sk',style:'margin:0'}));loadOverview()}},icon('refresh'),'Try again'))}}
