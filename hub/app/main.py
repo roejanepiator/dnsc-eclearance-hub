@@ -5,7 +5,11 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from .routes import students, clearance, auth, affairs
+# ✅ Restore the missing routers
+from .routes import (
+    students, clearance, auth, affairs,
+    slips, deadline, imports, reports, audit
+)
 from .db import init_db
 
 app = FastAPI(title="DNSC e-Clearance Hub")
@@ -19,9 +23,14 @@ def startup():
 app.include_router(students.router, prefix="/api/v1/students", tags=["Students"])
 app.include_router(clearance.router)
 app.include_router(auth.router)
-app.include_router(affairs.router) # <--- THIS FIXES THE 404
+app.include_router(affairs.router)
+app.include_router(slips.router)      # ✅ Restored
+app.include_router(deadline.router)   # ✅ Restored
+app.include_router(imports.router)    # ✅ Restored
+app.include_router(reports.router)    # ✅ Restored
+app.include_router(audit.router)      # ✅ Restored
 
-# ─── Stubs for Elena's QA ───
+# ─── Stubs for Elena's QA (keep these) ───
 @app.post("/api/v1/auth/logout", tags=["Auth"])
 def logout(): return {"ok": True, "message": "Logged out"}
 
