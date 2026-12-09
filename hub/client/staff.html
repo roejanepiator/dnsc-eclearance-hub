@@ -16,23 +16,32 @@
 <script>
 (async()=>{
 const u=await guard(['staff','admin']);if(!u)return;
-let list=[],page=1;const SIZE=10,IDRE=/^\d{4}-\d{5}$/;
+let list=[],page=1,statusLoaded=false;const SIZE=10,IDRE=/^\d{4}-\d{5}$/;
 
 /* ===== 1. Summary cards  (POST /api/v1/clearance/summary -> {total, cleared, hold}) =====
-   The cards are built once. Later loads only update the numbers, so they never flicker. */
+   The cards are built once. Later loads only update the numbers, so they never flicker.
+   The numbers come straight from the Hub. They are read again after every sign-off or hold made on this page,
+   when this browser tab becomes visible again, and once a minute while it is open, so changes made by other
+   staff show up here too. */
 const stats=h('div',{class:'grid'},h('div',{class:'sk'}));
 const sNum={total:h('div',{class:'n'}),cleared:h('div',{class:'n'}),hold:h('div',{class:'n'})},pctTxt=h('b',{}),meter=h('div',{class:'meter',role:'progressbar','aria-label':'Share of students cleared','aria-valuemin':0,'aria-valuemax':100,style:'margin-top:12px'},h('i',{}));
-let statsBuilt=false;
+const termChip=h('span',{class:'chip',hidden:true});   // shown only when the Hub reports the current academic term with the summary
+let statsBuilt=false,sumToken=0;
 async function loadSummary(){
-  const s=await api('POST','/clearance/summary',{}),pct=s.total?Math.round(100*s.cleared/s.total):0;
+  const my=++sumToken,s=await api('POST','/clearance/summary',{});if(my!==sumToken)return;       // ignore an older answer that arrives late
+  const pct=s.total?Math.round(100*s.cleared/s.total):0,term=s.academic_term||s.term;
   sNum.total.textContent=s.total;sNum.cleared.textContent=s.cleared;sNum.hold.textContent=s.hold;
   pctTxt.textContent=pct+'%';meter.setAttribute('aria-valuenow',pct);meter.firstChild.style.width=pct+'%';
+  if(term)showTerm(term);
   if(!statsBuilt){statsBuilt=true;fill(stats,
     ...[['Total students','total','users',''],['Cleared','cleared','check-circle','ok'],['On hold','hold','pause-circle','warn']].map(([k,key,ic,c])=>h('div',{class:'card lift stat'},h('span',{class:'ico '+c},icon(ic)),h('div',{},sNum[key],h('div',{class:'k'},k)))),
     h('div',{class:'card'},h('div',{class:'row'},h('b',{},'Overall clearance rate'),pctTxt),meter))}}
+function showTerm(t){termChip.replaceChildren(icon('calendar'),termLabel(t));termChip.hidden=false}
+const refreshSummary=()=>{if(statsBuilt&&!document.hidden)loadSummary().catch(()=>{})};
+document.addEventListener('visibilitychange',refreshSummary);setInterval(refreshSummary,60000);
 
 /* ===== 2. Student lookup  (GET /api/v1/clearance/{student_id}) ===== */
-const idIn=h('input',{placeholder:'e.g. 2023-59928',autocomplete:'off',inputmode:'numeric',maxlength:10});
+const idIn=h('input',{placeholder:ID_PLACEHOLDER,autocomplete:'off',inputmode:'numeric',maxlength:10});
 const idField=field({label:'Student ID',id:'sid',control:idIn,required:true});
 const panel=h('div',{class:'card',hidden:true});
 
@@ -41,14 +50,15 @@ const save=(sid,o,s,reason)=>api('POST','/clearance',s==='HOLD'?{student_id:sid,
 const act=(sid,o,s)=>confirmAction(s==='CLEARED'
   ?{title:'Confirm sign-off',message:'Are you sure you want to sign off '+office(o)+' for student '+sid+'? This action will update their clearance status.',confirmText:'Sign off',tone:'ok',run:()=>save(sid,o,s,null)}
   :{title:'Confirm hold',message:'Are you sure you want to place a hold at '+office(o)+' for student '+sid+'? Please make sure you have selected the correct student.',confirmText:'Place hold',tone:'warn',danger:true,
-    field:{label:'Reason for the hold',hint:'Write a short, clear reason (up to 200 characters).',error:'Enter a reason for the hold.',max:200},run:r=>save(sid,o,s,r)})
+    // The student reads this reason, so it must be clear. Rules: 10 to 200 characters, at least two words, no repeated or meaningless text.
+    field:{label:'Reason for the hold',hint:'Explain why this hold is needed. The student will see this reason.',placeholder:'Enter a clear and specific reason for placing this clearance on hold...',rows:4,max:200,check:v=>checkText(v,HOLD_REASON_RULE)},run:r=>save(sid,o,s,r)})
   .then(ok=>{if(ok){toast(s==='CLEARED'?'Office signed off':'Hold placed','success');openRecord(sid).then(updateRow).catch(e=>toast(e.message,'error'));loadSummary().catch(()=>{})}});
 
 async function openRecord(sid){
   const c=await api('GET','/clearance/'+encodeURIComponent(sid)),can=o=>u.role==='admin'||u.office===o;   // the Hub enforces this too (403)
   panel.hidden=false;
   panel.replaceChildren(
-    h('div',{class:'row'},h('h2',{style:'margin:0'},icon('user'),sid),h('div',{class:'row',style:'gap:8px'},c.academic_term?h('span',{class:'chip'},icon('calendar'),'Term '+c.academic_term):'',badge(c.overall))),
+    h('div',{class:'row'},h('h2',{style:'margin:0'},icon('user'),sid),h('div',{class:'row',style:'gap:8px'},c.academic_term?h('span',{class:'chip'},icon('calendar'),termLabel(c.academic_term)):'',badge(c.overall))),
     h('div',{class:'opanel'},...c.offices.map(o=>h('div',{class:'orow'},
       h('span',{class:'oi'},icon(OFFICE_ICON[o.office]||'file-text')),
       h('div',{class:'ot'},h('b',{},office(o.office)),o.reason?h('span',{class:'muted'},REASON[o.reason]||o.reason):''),
@@ -56,10 +66,13 @@ async function openRecord(sid){
       can(o.office)?h('div',{class:'acts'},
         h('button',{class:'btn sec sm',type:'button',disabled:o.status==='CLEARED',onclick:()=>act(sid,o.office,'CLEARED')},'Sign off'),
         h('button',{class:'btn out sm',type:'button',disabled:o.status==='HOLD',onclick:()=>act(sid,o.office,'HOLD')},'Place hold')):''))));
+  if(c.academic_term)showTerm(c.academic_term);
+  // student details from the Hub (GET /students/{id}); the Hub records this as a student record view in the audit log
+  api('GET','/students/'+encodeURIComponent(sid)).then(s=>{const who=h('p',{class:'muted',style:'margin:8px 0 0'},[s.last_name&&String(s.last_name).toUpperCase()+', '+s.first_name+(s.middle_initial?' '+s.middle_initial+'.':''),s.program_code&&s.program_code,s.year_level&&'Year '+s.year_level,s.status].filter(Boolean).join('  \u00b7  '));panel.firstChild.after(who)}).catch(()=>{});
   panel.scrollIntoView({behavior:'smooth',block:'nearest'});
   return c}
 
-const maskOf=id=>id.slice(0,4)+'-***'+id.slice(-2);   // same masking the Hub uses (2023-59928 -> 2023-***28)
+const maskOf=id=>id.slice(0,4)+'-***'+id.slice(-2);   // same masking the Hub uses (NNNN-NNNNN -> NNNN-***NN)
 let chosen=null;                                       // masked ID of the student chosen with "Manage" in the list
 /* The list only has masked IDs (the Hub never sends full IDs in lists, to protect students). "Manage" copies the visible
    part into the box and asks for the full ID. The ID that is typed must match the chosen student, so a hold or sign-off
@@ -70,7 +83,7 @@ function manage(x){
   document.getElementById('lookup-card').scrollIntoView({behavior:'smooth',block:'center'});
   setTimeout(()=>{idIn.focus();idIn.setSelectionRange(idIn.value.length,idIn.value.length)},250)}
 const openBtn=h('button',{class:'btn',type:'button',onclick:()=>{const v=idIn.value.trim();idField.clear();
-  if(!IDRE.test(v)){idField.setError('Use the format 2023-59928.');idIn.focus();return}
+  if(!IDRE.test(v)){idField.setError(ID_FORMAT_MSG);idIn.focus();return}
   if(chosen&&maskOf(v)!==chosen){idField.setError('This ID does not match '+chosen+'.');idIn.focus();return}
   busy(openBtn,async()=>{try{await openRecord(v);chosen=null;idField.setHint('')}catch(e){
     if(e.status===404){idField.setError('No student found with this ID.');panel.hidden=true}
@@ -83,67 +96,78 @@ idIn.addEventListener('input',()=>{idField.clear();if(chosen&&(!idIn.value.start
    POST /api/v1/affairs/records exists in app/routes/affairs.py, but main.py does not include that router yet,
    so the Hub answers 404 for now. The form is ready and will work as soon as the router is added. */
 const affairs=(()=>{
-  const iIn=h('input',{placeholder:'e.g. 2023-59928',autocomplete:'off',inputmode:'numeric',maxlength:10}),
+  const iIn=h('input',{placeholder:ID_PLACEHOLDER,autocomplete:'off',inputmode:'numeric',maxlength:10}),
         tIn=h('select',{},h('option',{value:'EQUIPMENT'},'Borrowed equipment'),h('option',{value:'ORG_MEMBERSHIP'},'Organization membership')),
-        dIn=h('input',{maxlength:200,placeholder:'e.g. Projector (borrowed 2026-10-02)',autocomplete:'off'});
+        dIn=h('textarea',{rows:3,maxlength:200,placeholder:'Describe the item or membership clearly, for example: Projector borrowed on 2 October.',autocomplete:'off',spellcheck:'true'});
   const fId=field({label:'Student ID',id:'a-id',control:iIn,required:true}),
         fType=field({label:'Record type',id:'a-t',control:tIn,required:true}),
-        fDesc=field({label:'Description',id:'a-d',control:dIn,required:true,hint:'Up to 200 characters.'});
-  [[iIn,fId],[dIn,fDesc]].forEach(([el,f])=>el.addEventListener('input',()=>f.clear()));
+        fDesc=field({label:'Description',id:'a-d',control:dIn,required:true,hint:'Say what the student borrowed or which organization it is. 6 to 200 characters.'}),
+        cnt=h('div',{class:'ccount','aria-hidden':'true'},'0 / 200');
+  iIn.addEventListener('input',()=>fId.clear());dIn.addEventListener('input',()=>{fDesc.clear();cnt.textContent=dIn.value.length+' / 200'});
   const add=h('button',{class:'btn',type:'button',onclick:()=>{let bad=false;fId.clear();fDesc.clear();
-    if(!IDRE.test(iIn.value.trim())){fId.setError('Use the format 2023-59928.');bad=true}
-    if(!dIn.value.trim()){fDesc.setError('Enter a short description.');bad=true}
+    if(!IDRE.test(iIn.value.trim())){fId.setError(ID_FORMAT_MSG);bad=true}
+    const why=checkText(dIn.value,AFFAIRS_DESC_RULE);if(why){fDesc.setError(why);bad=true}
     if(bad){(fId.el.querySelector('.invalid')||fDesc.el.querySelector('.invalid')).focus();return}
-    const body={student_id:iIn.value.trim(),record_type:tIn.value,description:dIn.value.trim(),outstanding:true};
+    const body={student_id:iIn.value.trim(),record_type:tIn.value,description:cleanText(dIn.value),outstanding:true};
     confirmAction({title:'Confirm submission',message:'Are you sure you want to add this record for student '+body.student_id+'? Please review the information before continuing.',confirmText:'Confirm submission',tone:'info',
       run:async()=>{try{await api('POST','/affairs/records',body)}catch(e){if(e.status===404)throw new Error('Student Affairs records are not enabled on the server yet. Please tell the API developer.');throw e}}})
-      .then(ok=>{if(ok){toast('Record added','success');iIn.value=dIn.value='';fId.clear();fDesc.clear()}})}},icon('plus'),'Add record');
+      .then(ok=>{if(ok){toast('Record added','success');iIn.value=dIn.value='';cnt.textContent='0 / 200';fId.clear();fDesc.clear()}})}},icon('plus'),'Add record');
   return h('section',{class:'card'},
     h('h2',{},icon('users'),'Add Student Affairs record'),
     h('p',{class:'card-desc'},'Record borrowed equipment or an organization membership for a student.'),
     h('p',{class:'form-note'},h('span',{class:'req','aria-hidden':'true',style:'margin:0 4px 0 0'},'*'),'Required field'),
     h('div',{class:'fgrid'},fId.el,fType.el),
-    fDesc.el,
+    fDesc.el,cnt,
     h('div',{class:'form-actions'},add))})();
 
 /* ===== 4. Student list: search, filter, SORT, pagination =====
-   ADMIN: the list comes from GET /api/v1/reports/clearance?format=json (admin only). It is the only Hub endpoint that
-          returns each student's CLEARED / HOLD status, so the Status column and the status filter work.
-          IDs come masked. The Hub records every call as a report export in the audit log, so the list is loaded
-          once per visit (not on every search or filter).
-   STAFF: GET /api/v1/students?page=&size= (IDs masked, pages of 50, every page is read). This list has no clearance
-          status, so it shows the Registrar enrolment status; staff open a student by full ID to see the clearance. */
+   Source for everyone: GET /api/v1/students (IDs masked, pages of 50, every page is read, nothing is written to the audit log).
+   That list has the Registrar enrollment status but no clearance status. A clearance status column and the status filter
+   appear as soon as the rows carry one:
+     - automatically, when the Hub adds "overall" to /students (see the backend notes), or
+     - for admin, when "Show clearance status" is pressed. This reads GET /api/v1/reports/clearance?format=json, which the Hub
+       records in the audit log as one report export. It is a button, not automatic, so opening this page never adds an
+       export entry that nobody asked for. */
 const isAdmin=u.role==='admin';
 const q=h('input',{type:'search',placeholder:'Search by name or program','aria-label':'Search students by name or program'});
 const progSel=h('select',{'aria-label':'Filter by program'},h('option',{value:''},'All programs'));
-const statusSel=isAdmin?h('select',{'aria-label':'Filter by status'},...[['','All statuses'],['CLEARED','Cleared'],['HOLD','On hold']].map(([v,t])=>h('option',{value:v},t))):null;
+const statusSel=h('select',{'aria-label':'Filter by clearance status',hidden:true},...[['','All statuses'],['CLEARED','Cleared'],['HOLD','On hold']].map(([v,t])=>h('option',{value:v},t)));
+const statusBtn=isAdmin?h('button',{class:'btn out',type:'button',title:'Reads the clearance report. The Hub records one report export in the audit log.',onclick:()=>busy(statusBtn,loadStatuses)},icon('shield-check'),'Show clearance status'):null;
 const sortState={key:'name',dir:'asc'};   // default: names A to Z
-const kit=sortKit([
+const colsFor=withStatus=>[
   {key:'name',label:'Name',type:'text'},
   {key:'student_id',label:'ID',type:'id'},
   {key:'program_code',label:'Program',type:'text'},
   {key:'year_level',label:'Year',type:'num'},
-  isAdmin?{key:'overall',label:'Status',type:'text'}:{key:'status',label:'Enrollment',type:'text'},
-  {key:'_action',label:'Action',sort:false}],sortState,()=>{page=1;draw()});
-const tb=h('tbody'),
-  tw=h('div',{class:'tw stk'},h('table',{},kit.thead,tb)),
+  {key:'status',label:'Enrollment',type:'text'},
+  ...(withStatus?[{key:'overall',label:'Clearance',type:'text'}]:[]),
+  {key:'_action',label:'Action',sort:false}];
+let kit=sortKit(colsFor(false),sortState,()=>{page=1;draw()});
+const tb=h('tbody'),table=h('table',{},kit.thead,tb),
+  tw=h('div',{class:'tw stk'},table),
   empty=h('div',{class:'empty',hidden:true},icon('inbox'),h('p',{},'No students match your search or filter.')),
   pager=h('div',{class:'pager'});
 const listSk=h('div',{class:'sk',style:'margin:0'});
 const listBox=h('div',{class:'listbox'},listSk,kit.bar,tw,empty,pager);
 tw.hidden=pager.hidden=kit.bar.hidden=true;empty.hidden=true;
-let lastSig='',firstDraw=true;
+let lastSig='',firstDraw=true,withStatusCols=false;
+// switch the table between "enrollment only" and "enrollment + clearance" (rebuilds the header and the phone sort bar)
+function setStatusCols(on){if(on===withStatusCols)return;withStatusCols=on;
+  if(!on&&sortState.key==='overall'){sortState.key='name';sortState.dir='asc'}
+  const old=kit;kit=sortKit(colsFor(on),sortState,()=>{page=1;draw()});table.replaceChildren(kit.thead,tb);old.bar.replaceWith(kit.bar);
+  statusSel.hidden=!on;if(!on)statusSel.value='';lastSig=''}
 
 /* Redraw the list. The box eases to its new height (no jumping), and rows fade in gently only when they really changed. */
 function draw(){
-  const t=q.value.trim().toLowerCase(),prog=progSel.value,st=statusSel?statusSel.value:'',
+  const t=q.value.trim().toLowerCase(),prog=progSel.value,st=statusSel.value,
         found=list.filter(x=>(!prog||x.program_code===prog)&&(!st||x.overall===st)&&(x.name+' '+x.program_code+' '+(x.program_name||'')).toLowerCase().includes(t)),
         rows=kit.sorted(found),                       // sorted COPY, the loaded list is never changed
         pages=Math.max(1,Math.ceil(rows.length/SIZE));page=Math.min(page,pages);const s=(page-1)*SIZE,
-        shown=rows.slice(s,s+SIZE),sig=shown.map(x=>x.student_id).join('|')+'#'+rows.length+'#'+page;
+        shown=rows.slice(s,s+SIZE),sig=shown.map(x=>x.student_id+(x.overall||'')).join('|')+'#'+rows.length+'#'+page+'#'+withStatusCols;
   const paint=()=>{
     tb.replaceChildren(...shown.map(x=>h('tr',{},
-      h('td',{'data-label':'Name'},x.name),h('td',{'data-label':'ID'},x.student_id),h('td',{'data-label':'Program',title:x.program_name||null},x.program_code),h('td',{'data-label':'Year'},x.year_level),h('td',{'data-label':isAdmin?'Status':'Enrollment'},badge(isAdmin?x.overall:x.status)),
+      h('td',{'data-label':'Name'},x.name),h('td',{'data-label':'ID'},x.student_id),h('td',{'data-label':'Program',title:x.program_name||null},x.program_code),h('td',{'data-label':'Year'},x.year_level),h('td',{'data-label':'Enrollment'},badge(x.status)),
+      ...(withStatusCols?[h('td',{'data-label':'Clearance'},x.overall?badge(x.overall):'\u2014')]:[]),
       h('td',{'data-label':'Action'},h('button',{class:'btn out sm',type:'button','aria-label':'Manage clearance for '+x.name,onclick:()=>manage(x)},icon('clipboard'),'Manage')))));
     tw.hidden=kit.bar.hidden=!rows.length;empty.hidden=!!rows.length;pager.hidden=!rows.length;
     pager.replaceChildren(h('span',{},'Showing '+(s+1)+' to '+Math.min(s+SIZE,rows.length)+' of '+rows.length),
@@ -156,23 +180,34 @@ function draw(){
   lastSig=sig}
 
 async function load(){
-  try{const [r]=await Promise.all([isAdmin?api('GET','/reports/clearance?format=json'):apiAll('/students'),loadSummary()]);
-    list=isAdmin?r.data:r.data.map(x=>({...x,name:x.last_name+', '+x.first_name}));page=1;
+  try{const [r]=await Promise.all([apiAll('/students'),loadSummary()]);
+    // name is shown the way the reports show it: LAST, First
+    list=r.data.map(x=>({...x,name:String(x.last_name||'').toUpperCase()+', '+(x.first_name||'')}));page=1;
     [...new Set(list.map(x=>x.program_code))].sort().forEach(p=>progSel.append(h('option',{value:p},p)));
+    if(list.some(x=>x.overall)){statusLoaded=true;setStatusCols(true);if(statusBtn)statusBtn.hidden=true}   // the Hub already sends a clearance status per student
     draw()}
   catch(e){listSk.remove();toast(e.message,'error');stats.replaceChildren();empty.replaceChildren(icon('alert'),h('p',{},e.message),h('button',{class:'btn sec sm',type:'button',onclick:()=>location.reload()},icon('refresh'),'Try again'));empty.hidden=false;tw.hidden=pager.hidden=kit.bar.hidden=true}}
 
-q.oninput=()=>{page=1;draw()};progSel.onchange=()=>{page=1;draw()};if(statusSel)statusSel.onchange=()=>{page=1;draw()};
+/* Admin only: read the clearance report once and match each row by masked ID + program + year (the report carries the same three).
+   A row that cannot be matched to exactly one student is left blank instead of guessed. */
+async function loadStatuses(){
+  try{const r=await api('GET','/reports/clearance?format=json'),key=x=>x.student_id+'|'+x.program_code+'|'+x.year_level,by=new Map();
+    r.data.forEach(x=>by.set(key(x),by.has(key(x))?null:x.overall));
+    list.forEach(x=>{const v=by.get(key(x));x.overall=v||undefined});
+    statusLoaded=true;setStatusCols(true);statusBtn.hidden=true;page=1;draw();toast('Clearance status loaded','success')}
+  catch(e){toast(e.message,'error')}}
+
+q.oninput=()=>{page=1;draw()};progSel.onchange=()=>{page=1;draw()};statusSel.onchange=()=>{page=1;draw()};
 
 /* After a sign-off or hold, update that student's row in the list without asking the Hub for the whole list again.
-   The list holds masked IDs (2023-***28), so the row is matched by the same mask; if two students share a mask the row is left as is. */
+   The list holds masked IDs (NNNN-***NN), so the row is matched by the same mask; if two students share a mask the row is left as is. */
 function updateRow(c){
-  if(!isAdmin||!c)return;
-  const m=c.student_id.slice(0,4)+'-***'+c.student_id.slice(-2),hit=list.filter(x=>x.student_id===m);
+  if(!statusLoaded||!c)return;
+  const m=maskOf(c.student_id),hit=list.filter(x=>x.student_id===m);
   if(hit.length===1){hit[0].overall=c.overall;lastSig='';draw()}}
 
 $('#app').replaceChildren(
-  pageHead('Staff desk','Staff desk',u.office?'Review student clearance records and update the status of the '+office(u.office)+' office.':'Review student clearance records and update the status of any office.'),
+  pageHead('Staff desk','Staff desk',u.office?'Review student clearance records and update the status of the '+office(u.office)+' office.':'Review student clearance records and update the status of any office.',termChip),
   stats,
   h('section',{class:'card',id:'lookup-card'},
     h('h2',{},icon('clipboard'),'Update clearance status'),
@@ -183,8 +218,8 @@ $('#app').replaceChildren(
   u.office==='STUDENT_AFFAIRS'||u.role==='admin'?affairs:'',
   h('section',{class:'card'},
     h('h2',{},icon('users'),'Student list'),
-    h('p',{class:'card-desc'},isAdmin?'Statuses are read from the clearance report, so each time this page loads, one report export is recorded in the audit log.':'This list shows the Registrar enrollment status. To see a student\u2019s clearance status, open the record by full student ID above.'),
-    h('div',{class:'toolbar'},h('div',{class:'searchbox'},icon('search'),q),...(statusSel?[statusSel]:[]),progSel),
+    h('p',{class:'card-desc'},isAdmin?'The list shows each student\u2019s Registrar enrollment status. Press Show clearance status to add the clearance column and filter; the Hub records that as one report export in the audit log.':'This list shows the Registrar enrollment status. To see a student\u2019s clearance status, open the record by full student ID above.'),
+    h('div',{class:'toolbar'},h('div',{class:'searchbox'},icon('search'),q),statusSel,progSel,...(statusBtn?[statusBtn]:[])),
     listBox));
 load()})();
 </script>

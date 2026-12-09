@@ -27,6 +27,8 @@ const ringSvg=(done,total)=>{const C=2*Math.PI*46,p=total?done/total:0;
 try{
   // GET /api/v1/clearance/{student_id}  ->  {overall, overall_status, academic_term, offices:[{office,status,reason,updated_at}]}
   const c=await api('GET','/clearance/'+encodeURIComponent(u.student_id));
+  // The Hub has no /deadline route yet (it answers 404); the chip appears by itself once it does.
+  const dl=await api('GET','/deadline').then(d=>d&&d.final_deadline,()=>null);
   const total=c.offices.length,done=c.offices.filter(o=>o.status==='CLEARED').length,ok=c.overall==='CLEARED',n=total-done;
 
   const slipCard=h('section',{class:'card slip',id:'slip'},
@@ -60,10 +62,14 @@ try{
         h('h2',{},ok?'You are cleared':n+(n>1?' offices':' office')+' still on hold'),
         badge(c.overall),
         h('div',{class:'row',style:'justify-content:flex-start;gap:8px'},
-          c.academic_term?h('span',{class:'chip'},icon('calendar'),'Academic term: '+c.academic_term):'',
+          c.academic_term?h('span',{class:'chip'},icon('calendar'),termLabel(c.academic_term)):'',
+          dl?h('span',{class:'chip'},icon('clock'),'Deadline: '+fmtDay(dl)):'',
           u.student_id?h('span',{class:'chip'},icon('user'),'Student ID: '+u.student_id):''))),
     total?h('div',{class:'grid g3'},...c.offices.map(officeCard)):h('div',{class:'card empty'},icon('inbox'),h('p',{},'No office records are available yet.')),
     slipCard)
+// Staff may change this student's clearance while the page is open: look again when the tab is shown, and reload if anything changed.
+  const sig=x=>x.overall+'|'+x.offices.map(o=>o.office+o.status+(o.reason||'')).join();let seen=sig(c);
+  document.addEventListener('visibilitychange',async()=>{if(document.hidden)return;try{const f=await api('GET','/clearance/'+u.student_id);if(sig(f)!==seen){seen=sig(f);location.reload()}}catch(e){}})
 }catch(e){
   fill(body,
     h('div',{class:'card empty'},icon('alert'),h('h2',{style:'justify-content:center'},'Unable to load your clearance'),h('p',{},e.message),
