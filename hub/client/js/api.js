@@ -24,7 +24,7 @@ async function api(m,p,b,raw){
   catch(e){throw{status:0,message:'Cannot reach the server. Please check your connection and try again.'}}
   if(r.ok)return raw?r.blob():(r.status===204?{}:await r.json().catch(()=>({})));
   const d=await r.json().catch(()=>null),msg=errText(d,r.status);
-  if(r.status===401&&S.token&&!api.leaving){api.leaving=true;S.clear();location='index.html?expired=1'}
+  if(r.status===401&&S.token&&p!=='/auth/login'&&!api.leaving){api.leaving=true;S.clear();location='index.html?expired=1'}
   throw{status:r.status,message:msg}}
 
 /* apiAll(path): the Hub sends lists in pages of at most 50. This reads every page (up to `cap` pages)
