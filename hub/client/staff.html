@@ -182,7 +182,7 @@ function draw(){
 async function load(){
   try{const [r]=await Promise.all([apiAll('/students'),loadSummary()]);
     // name is shown the way the reports show it: LAST, First
-    list=r.data.map(x=>({...x,name:String(x.last_name||'').toUpperCase()+', '+(x.first_name||'')}));page=1;
+    list=r.data.map(x=>({...x,name:x.name||(String(x.last_name||'').toUpperCase()+', '+(x.first_name||''))}));page=1;
     [...new Set(list.map(x=>x.program_code))].sort().forEach(p=>progSel.append(h('option',{value:p},p)));
     if(list.some(x=>x.overall)){statusLoaded=true;setStatusCols(true);if(statusBtn)statusBtn.hidden=true}   // the Hub already sends a clearance status per student
     draw()}

@@ -14,7 +14,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from . import security
-from .clearance import OFFICES, get_clearance
+from .clearance import OFFICES, current_term, get_clearance
 from .importers.common import now_iso
 
 CONTENT_TYPES = {
@@ -135,18 +135,37 @@ def build_clearance_report(conn, fmt, overall=None, program=None, mask=None, now
 
 # --------------------------------------------------------------------------- daily HOLD summary
 def hold_summary(conn, mask=None):
-    """{office: [row, ...]} with every student whose status for that office is HOLD."""
+    """{office: [row, ...]} with every student whose status for that office is HOLD (active term only).
+
+    A student with no saved status row yet (for example a Registrar record added a moment ago) is
+    judged with the same rules as the API, so nobody on HOLD is missing from the daily summary.
+    """
     mask = _masker(mask)
+    term = current_term(conn)
     summary = {office: [] for office in OFFICES}
     sql = ("SELECT c.office_code, s.student_id, s.last_name, s.first_name, s.middle_initial, "
            "s.program_code, s.year_level, c.reason, c.source, c.updated_at "
            "FROM clearance_status c JOIN students s ON s.student_id = c.student_id "
-           "WHERE c.status = 'HOLD' ORDER BY c.office_code, s.last_name, s.first_name, s.student_id")
-    for office, sid, last, first, middle, prog, year, reason, source, updated in conn.execute(sql):
+           "WHERE c.status = 'HOLD' AND c.academic_term = ? "
+           "ORDER BY c.office_code, s.last_name, s.first_name, s.student_id")
+    for office, sid, last, first, middle, prog, year, reason, source, updated in conn.execute(sql, (term,)):
         summary[office].append({
             "student_id": mask(sid), "name": _display_name(last, first, middle),
             "program_code": prog, "year_level": year, "reason": reason,
             "decided_by": source, "updated_at": updated})
+
+    missing = conn.execute(
+        "SELECT s.student_id, s.last_name, s.first_name, s.middle_initial, s.program_code, s.year_level, s.status "
+        "FROM students s WHERE NOT EXISTS (SELECT 1 FROM clearance_status c "
+        "WHERE c.student_id = s.student_id AND c.academic_term = ?) "
+        "ORDER BY s.last_name, s.first_name, s.student_id", (term,)).fetchall()
+    for sid, last, first, middle, prog, year, status in missing:
+        for item in get_clearance(conn, sid, status)["offices"]:
+            if item["status"] == "HOLD":
+                summary[item["office"]].append({
+                    "student_id": mask(sid), "name": _display_name(last, first, middle),
+                    "program_code": prog, "year_level": year, "reason": item["reason"],
+                    "decided_by": "AUTO", "updated_at": None})
     return summary
 
 

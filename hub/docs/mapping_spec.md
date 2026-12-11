@@ -47,7 +47,7 @@ The export date comes from the signed manifest (`created_at`).
 | `StudentNo` | `student_id` | trim | `BAD_STUDENT_NO`; `NOT_IN_REGISTRAR` |
 | `Name` | (ignored) | Registrar is the source of truth | none |
 | `Term` | `term` | trim | not `1S`, `2S` or `SUM` + space + `YYYY-YYYY` -> `BAD_TERM` |
-| `Assessed`, `Paid`, `Balance` | `assessed`, `paid`, `balance` | remove thousands commas, pesos -> centavos | not money -> `BAD_AMOUNT`; negative -> `NEGATIVE_AMOUNT` |
+| `Assessed`, `Paid`, `Balance` | `assessed`, `paid`, `balance` | remove thousands commas, pesos -> centavos | not money -> `BAD_AMOUNT`; negative -> `NEGATIVE_AMOUNT`; `Assessed - Paid` not equal to `Balance` -> `BALANCE_MISMATCH` |
 | `LastPaymentDate` | `last_payment_date` | ISO date; empty -> NULL | impossible date -> `BAD_DATE`; after export date -> `FUTURE_DATE` |
 
 ## 4. Rules that apply to both files

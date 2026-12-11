@@ -86,9 +86,24 @@ def verify_chain(conn, key=None):
     return True, None
 
 
-def list_events(conn, page=1, size=20, action=None):
-    """Newest first. Returns (rows, total). Only masked IDs are ever stored, so rows are safe to show."""
-    where, args = ("WHERE action = ?", (action,)) if action else ("", ())
+def list_events(conn, page=1, size=20, action=None, date_from=None, date_to=None):
+    """Newest first. Returns (rows, total). Only masked IDs are ever stored, so rows are safe to show.
+
+    date_from / date_to are YYYY-MM-DD strings (both days included). Timestamps are ISO-8601 text in
+    Philippine time, so plain text comparison orders them correctly.
+    """
+    conditions, args = [], ()
+    if action:
+        conditions.append("action = ?")
+        args += (action,)
+    if date_from:
+        conditions.append("ts >= ?")
+        args += (date_from,)
+    if date_to:
+        from datetime import date, timedelta
+        conditions.append("ts < ?")
+        args += ((date.fromisoformat(date_to) + timedelta(days=1)).isoformat(),)
+    where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
     total = conn.execute(f"SELECT COUNT(*) FROM audit_log {where}", args).fetchone()[0]
     rows = conn.execute(
         f"SELECT audit_id, ts, actor_user, actor_role, action, target_type, target_id, details, "
