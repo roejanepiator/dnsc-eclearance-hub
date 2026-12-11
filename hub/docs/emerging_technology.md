@@ -28,7 +28,7 @@ The signed payload contains only the credential fields required by the API contr
 }
 ```
 
-The Hub serializes this payload as canonical JSON (sorted keys and compact separators) and computes an HMAC-SHA256 signature using `HMAC_SIGNING_KEY`. The QR code contains a verification URL, not the student's raw data. The public endpoint verifies the signature, payload/table consistency, expiry and revocation, and then returns masked student information only. A credential is issued only when every clearance office is CLEARED; LOA students are always HOLD and cannot receive a slip. The default credential lifetime is 14 days. If a later import changes a student to HOLD, active slips are revoked; verification also checks the current clearance status.
+The Hub serializes this payload as canonical JSON (sorted keys and compact separators) and computes an HMAC-SHA256 signature using a dedicated **slip key** (`SLIP_SIGNING_KEY`, or a key derived from `APP_SECRET_KEY` when that is blank). The slip key is never the key shared with the office systems, so signing an import manifest does not allow anyone to forge a slip. The QR code contains a verification URL, not the student's raw data. The public endpoint verifies the signature, payload/table consistency, expiry and revocation, and then returns masked student information only. A credential is issued only when every clearance office is CLEARED; LOA students are always HOLD and cannot receive a slip. The default credential lifetime is 14 days. If a later import changes a student to HOLD, active slips are revoked; verification also checks the current clearance status.
 
 ### Demonstration
 
@@ -88,7 +88,8 @@ This is a **blockchain-inspired hash chain**, not a distributed blockchain. The 
 
 ## 4. Security configuration
 
-- `HMAC_SIGNING_KEY`: signs/verifies QR clearance credentials (R15).
+- `SLIP_SIGNING_KEY`: optional. Signs/verifies QR clearance credentials (R15). When blank, a key derived from `APP_SECRET_KEY` is used.
+- `HMAC_SIGNING_KEY`: signs/verifies office-file manifests when `IMPORT_HMAC_KEY` is blank. It is **not** used for slips.
 - `APP_SECRET_KEY`: root secret from which purpose-specific JWT and audit keys are derived.
 - `IMPORT_HMAC_KEY`: optional separate key for office-file manifests. If blank, the importer falls back to `HMAC_SIGNING_KEY`.
 - `STARTER_HMAC_KEY`: public sample key for the instructor's supplied fixture files only; do not use it for real office data.

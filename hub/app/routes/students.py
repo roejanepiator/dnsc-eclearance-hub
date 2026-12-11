@@ -1,10 +1,10 @@
-from typing import Optional, List
+"""Student list and detail (staff, admin). Read-only: the Registrar API is the only source of student records."""
+from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
-from ..clearance import get_clearance, recompute_with_audit
-from ..db import get_db, sync_students
-from ..schemas import StudentCreate, ImportResult
+from ..clearance import get_clearance
+from ..db import get_db
 from ..security.audit import add_audit_event
 from ..security.deps import allow_query, client_ip, require_roles
 from ..security.masking import mask_student_id as mask_id
@@ -86,20 +86,3 @@ def get_one_student(student_id: str, request: Request,
         result = dict(local)
         result["clearance"] = get_clearance(conn, student_id)
         return result
-
-
-@router.post("", status_code=201, response_model=ImportResult)
-def import_students(students: List[StudentCreate], user=Depends(require_roles("admin"))):
-    """Administrative bulk upsert. Normal scheduled sync uses scripts/sync_registrar.py."""
-    try:
-        payload = [student.model_dump(exclude={"academic_term"}) for student in students]
-        with get_db() as conn:
-            stats = sync_students(conn, payload)
-            recompute_with_audit(conn, student_ids=stats["inserted_ids"] | stats["status_changed"])
-        saved = stats["inserted"] + stats["updated"] + stats["unchanged"]
-        return ImportResult(
-            total_received=len(students), saved_count=saved, rejected_count=0,
-            cleared_count=0, hold_count=0, errors=[], clearance_results=[],
-        )
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from None

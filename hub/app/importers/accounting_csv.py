@@ -83,6 +83,8 @@ def parse_accounting_csv(data, registrar_ids, export_date):
             if error:
                 add_reason(reasons, error)
             amounts[column] = centavos
+        if None not in amounts.values() and amounts["Assessed"] - amounts["Paid"] != amounts["Balance"]:
+            add_reason(reasons, "BALANCE_MISMATCH")            # the three money columns must agree
 
         # 3. Last payment date: empty is allowed (None); otherwise a real date, not after the export.
         last_payment = None

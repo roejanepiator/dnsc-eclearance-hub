@@ -39,7 +39,7 @@ Change rule: any change to this file needs a PR reviewed by the API dev **and** 
 | `staff` | Tied to one office (`LIBRARY`, `ACCOUNTING`, `STUDENT_AFFAIRS`, or `REGISTRAR`) | See students, sign off/hold **own office only**; Student Affairs also manages affairs records; Registrar staff can export reports |
 | `admin` | Group-only role (R12) | Everything staff can, plus run imports, manage users, read audit log |
 
-## 3. Endpoint summary (16)
+## 3. Endpoint summary (21)
 
 | # | Method | Path | Roles | Week 16 must work |
 |---|---|---|---|---|
@@ -59,8 +59,14 @@ Change rule: any change to this file needs a PR reviewed by the API dev **and** 
 | 14 | GET | `/imports` | admin | |
 | 15 | GET | `/reports/clearance` | staff (Registrar), admin | |
 | 16 | GET | `/audit-log` | admin | |
+| 17 | POST | `/clearance` | staff (own office), admin | |
+| 18 | POST | `/clearance/summary` | staff, admin | |
+| 19 | GET | `/users` | admin | |
+| 20 | POST | `/users` | admin | |
+| 21 | PUT | `/users/{user_id}/active` | admin | |
 
-User creation is done by an admin script or `POST /users` if time allows (not counted).
+Student records are **read-only in the Hub**: the Registrar API is the master record and is the only source (`scripts/sync_registrar.py`, or the first step of `POST /imports/run`). There is no endpoint that creates or edits a student.
+Accounts can also be created from the command line (`scripts/create_user.py`).
 
 ## 4. Endpoint details
 
@@ -131,7 +137,7 @@ Only issues a slip when overall is `CLEARED`; otherwise `409 CONFLICT` with `rea
   "issued_at": "...", "expires_at": "...", "verify_url": "https://<host>/api/v1/slips/b1c2e6f0-.../verify",
   "qr_png_base64": "iVBORw0..." }
 ```
-**Signature rule (R15):** `signature = HMAC-SHA256(HMAC_SIGNING_KEY, canonical_json(payload))`, where payload = `{slip_id, student_id, overall, issued_at, expires_at}`, keys sorted, separators `(",",":")` (same style as the starter-kit manifest).
+**Signature rule (R15):** `signature = HMAC-SHA256(slip_key, canonical_json(payload))`, where `slip_key` is `SLIP_SIGNING_KEY`, or a key derived from `APP_SECRET_KEY` when that is blank (never the office-file manifest key), where payload = `{slip_id, student_id, overall, issued_at, expires_at}`, keys sorted, separators `(",",":")` (same style as the starter-kit manifest).
 
 ### 10. GET `/slips/{slip_id}/verify` (Public)
 Returns minimal, masked data only, so anyone scanning the QR sees nothing sensitive.
@@ -140,7 +146,8 @@ Invalid, tampered, expired or revoked slips: `200` with `{"valid": false, "reaso
 
 ### 11. GET `/deadline`
 `200` -> `{ "term": "1S 2026-2027", "nominal_deadline": "2026-12-12", "final_deadline": "2026-12-14", "adjusted_for": [{"date":"2026-12-12","reason":"Saturday"}], "holidays_source": "date.nager.at", "computed_at": "..." }`
-If Nager.Date is down: serve cached holidays from the `holidays` table. If none cached, `502 UPSTREAM_ERROR`.
+The response also has `refresh_failed` (true when Nager.Date could not be reached and cached dates were used). `holidays_source` is `date.nager.at` when the dates were just fetched and `cached` otherwise.
+Holidays are cached per calendar year and trusted for 24 hours, so opening the page does not call Nager.Date every time. If Nager.Date is down the cached holidays are used; if none are cached, `502 UPSTREAM_ERROR`. Set the nominal date with `python -m scripts.set_deadline YYYY-MM-DD`.
 
 ### 12. POST `/affairs/records`
 Request: `{ "student_id": "2023-59928", "record_type": "EQUIPMENT", "description": "Projector (borrowed 2026-10-02)", "outstanding": true }`
@@ -159,7 +166,26 @@ Query: `format=csv|json|xml` (required), optional `overall`, `program`.
 Student IDs **masked**. Responses use `text/csv`, `application/json`, `application/xml`. Unsupported format: `400`. Writes `EXPORT` to the audit log.
 
 ### 16. GET `/audit-log` (admin)
-Query: `page`, `size`, `action`, `from`, `to`. Each entry returns `audit_id, ts, actor_role, action, target_id (masked), prev_hash, entry_hash`. `GET /audit-log?verify=true` re-walks the hash chain and returns `{"chain_valid": true}`.
+Query: `page`, `size`, `action`, `from`, `to` (`from`/`to` are `YYYY-MM-DD`, both days included; `from` after `to` is `400`). Other parameters are rejected with `400`. Each entry returns `audit_id, ts, actor_role, action, target_id (masked), prev_hash, entry_hash`. `GET /audit-log?verify=true` re-walks the hash chain and returns `{"chain_valid": true}`.
+
+### 17. POST `/clearance` (staff own office, admin)
+Same as endpoint 7 with the student and office in the body: `{ "student_id": "2023-59928", "office_code": "LIBRARY", "status": "CLEARED", "reason": "..." }`. `academic_term` is optional; when given it must be the **active** term in the form `1S 2026-2027`, otherwise `400` (a decision saved under another term would never be read).
+
+### 18. POST `/clearance/summary` (staff, admin)
+Same counts as endpoint 8; the optional `program` filter is sent in the JSON body: `{ "program": "IT" }`.
+
+### 19. GET `/users` (admin)
+`200` -> `{ "total": 7, "data": [{ "user_id", "username", "role", "office", "student_id" (masked), "is_active", "locked_until", "created_at" }] }`. Password hashes are never returned.
+
+### 20. POST `/users` (admin)
+Request: `{ "username": "lib.staff2", "password": "at-least-8-chars", "role": "staff", "office_code": "LIBRARY" }` (`student_id` instead of `office_code` for a student; neither for an admin). `201` -> `{ "ok": true, "user_id": 8 }`. `400` invalid field, `409` username taken or student not in the Registrar list. Audit event `USER_CREATED` (the password is never logged).
+
+### 21. PUT `/users/{user_id}/active` (admin)
+Request: `{ "is_active": false }`. Switching an account on also clears its failed-login lock. An admin cannot switch off their own account (`409`). Audit events `USER_ACTIVATED` / `USER_DEACTIVATED`.
+
+Rate limit: `GET /slips/{slip_id}/verify` is public, so it allows 60 requests per minute per client address (`429` with `Retry-After`), and at most 10 failed checks per minute per address are written to the audit log.
+
+Audit events added for the Registrar's traceability: `VIEW_CLEARANCE` (staff or admin opened a student's clearance), `USER_CREATED`, `USER_ACTIVATED`, `USER_DEACTIVATED`, `DEADLINE_CHANGED`.
 
 ## 5. Clearance rules (single source of truth)
 
@@ -191,4 +217,4 @@ Changing any of these needs a pull request, and the API dev, Data engineer and S
 | Where | Codes |
 |---|---|
 | Clearance HOLD reasons | `UNPAID_FINES`, `UNRETURNED_BOOKS`, `BALANCE_DUE`, `NO_ACCOUNTING_RECORD`, `ON_LOA`, `NEEDS_REVIEW`, `AFFAIRS_OUTSTANDING` |
-| Import reject reasons | `NOT_IN_REGISTRAR`, `BAD_STUDENT_NO`, `BAD_NAME`, `BAD_DATE`, `BAD_AMOUNT`, `NEGATIVE_AMOUNT`, `UNKNOWN_PROGRAM`, `FUTURE_DATE`, `DUPLICATE`, `DATA_CONFLICT` |
+| Import reject reasons | `NOT_IN_REGISTRAR`, `BAD_STUDENT_NO`, `BAD_NAME`, `BAD_DATE`, `BAD_AMOUNT`, `NEGATIVE_AMOUNT`, `BALANCE_MISMATCH`, `UNKNOWN_PROGRAM`, `FUTURE_DATE`, `DUPLICATE`, `DATA_CONFLICT` |

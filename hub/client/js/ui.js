@@ -88,7 +88,7 @@ const ref=(p,x)=>p+'-'+String(x).replace(/\D/g,'').slice(-5);
 const roleName=r=>({student:'Student',staff:'Staff',admin:'Admin'}[r]||(r?String(r).charAt(0).toUpperCase()+String(r).slice(1):''));
 const roleLabel=u=>u.role==='staff'&&u.office?office(u.office)+' Staff':roleName(u.role);
 // Readable text for the audit-log action names the Hub writes (the raw name stays in the tooltip).
-const AUDIT_ACTION={LOGIN_OK:'Sign-in',LOGIN_FAIL:'Failed sign-in',LOGIN_LOCKED:'Account locked',SIGN_OFF:'Sign-off',SET_HOLD:'Hold placed',VIEW_STUDENT:'Student record viewed',SLIP_ISSUED:'Clearance slip issued',SLIP_VERIFY_FAIL:'Slip check failed',EXPORT:'Report exported',ACCESS_DENIED:'Access denied'};
+const AUDIT_ACTION={LOGIN_OK:'Sign-in',LOGIN_FAIL:'Failed sign-in',LOGIN_LOCKED:'Account locked',SIGN_OFF:'Sign-off',SET_HOLD:'Hold placed',VIEW_STUDENT:'Student record viewed',SLIP_ISSUED:'Clearance slip issued',SLIP_VERIFY_FAIL:'Slip check failed',EXPORT:'Report exported',ACCESS_DENIED:'Access denied',VIEW_CLEARANCE:'Clearance record viewed',USER_CREATED:'Account created',USER_ACTIVATED:'Account switched on',USER_DEACTIVATED:'Account switched off',DEADLINE_CHANGED:'Deadline changed'};
 const actionLabel=a=>a?(AUDIT_ACTION[a]||String(a).charAt(0)+String(a).slice(1).toLowerCase().replace(/_/g,' ')):null;
 
 /* ---------- academic term label ----------

@@ -7,6 +7,8 @@ from .db import get_db_connection
 
 HOLIDAY_API_URL = "https://date.nager.at/api/v3/PublicHolidays/{year}/PH"
 MANILA = timezone(timedelta(hours=8))
+CACHE_TTL = timedelta(hours=24)       # how long cached holidays are trusted before asking Nager.Date again
+REQUEST_TIMEOUT = 5.0
 
 
 class HolidayUnavailable(Exception):
@@ -14,7 +16,7 @@ class HolidayUnavailable(Exception):
 
 
 def fetch_holidays(year: int):
-    response = httpx.get(HOLIDAY_API_URL.format(year=year), timeout=10.0)
+    response = httpx.get(HOLIDAY_API_URL.format(year=year), timeout=REQUEST_TIMEOUT)
     response.raise_for_status()
     payload = response.json()
     if not isinstance(payload, list):
@@ -63,35 +65,56 @@ def _cached_holidays(conn, first_date: date, last_date: date):
     return {date.fromisoformat(row[0]): row[1] for row in rows}
 
 
-def deadline_details(conn, period_id=None):
-    """Refresh/cache holidays and return a deadline payload for one or the latest period.
+def _year_cache(conn, year: int):
+    """(has_rows, newest fetched_at as datetime or None) for the cached holidays of one calendar year."""
+    count, newest = conn.execute(
+        "SELECT COUNT(*), MAX(fetched_at) FROM holidays WHERE holiday_date BETWEEN ? AND ?",
+        (f"{year}-01-01", f"{year}-12-31"),
+    ).fetchone()
+    stamp = None
+    if newest:
+        try:
+            stamp = datetime.fromisoformat(newest)
+        except ValueError:
+            stamp = None
+    return count > 0, stamp
 
-    If Nager.Date cannot be reached, cached dates are used. If there is no cache for the
-    relevant year, HolidayUnavailable is raised instead of inventing a deadline.
+
+def _is_fresh(has_rows, stamp, now):
+    return bool(has_rows and stamp is not None and stamp.tzinfo is not None and now - stamp < CACHE_TTL)
+
+
+def deadline_details(conn, period_id=None, now=None):
+    """Return the deadline payload for one period (or the latest), using cached holidays first.
+
+    The public API is called only for a calendar year whose cache is missing or older than
+    CACHE_TTL (24 h), so a student opening the page does not trigger a network call each time and
+    the page still works when Nager.Date is down. If the refresh fails, the cached dates are used;
+    if there is no cache at all, HolidayUnavailable is raised instead of inventing a deadline.
+    The database is written only when something actually changed.
     """
-    if period_id is None:
-        period = conn.execute(
-            "SELECT period_id, term, nominal_deadline FROM clearance_periods "
-            "ORDER BY period_id DESC LIMIT 1"
-        ).fetchone()
-    else:
-        period = conn.execute(
-            "SELECT period_id, term, nominal_deadline FROM clearance_periods WHERE period_id = ?",
-            (period_id,),
-        ).fetchone()
+    now = now or datetime.now(MANILA)
+    query = ("SELECT period_id, term, nominal_deadline, final_deadline FROM clearance_periods "
+             + ("ORDER BY period_id DESC LIMIT 1" if period_id is None else "WHERE period_id = ?"))
+    period = conn.execute(query, () if period_id is None else (period_id,)).fetchone()
     if period is None:
         raise HolidayUnavailable("No active clearance period has been configured")
 
     nominal = date.fromisoformat(period[2])
-    api_ok = True
-    for year in {nominal.year, (nominal - timedelta(days=31)).year}:
+    window_start = nominal - timedelta(days=31)
+    refreshed, refresh_failed = False, False
+    for year in sorted({nominal.year, window_start.year}):
+        has_rows, stamp = _year_cache(conn, year)
+        if _is_fresh(has_rows, stamp, now):
+            continue
         try:
             _save_holidays(conn, year, fetch_holidays(year))
+            refreshed = True
         except Exception:
-            api_ok = False
+            refresh_failed = True
 
-    holiday_map = _cached_holidays(conn, nominal - timedelta(days=31), nominal)
-    if not api_ok and not holiday_map:
+    holiday_map = _cached_holidays(conn, window_start, nominal)
+    if refresh_failed and not holiday_map:
         raise HolidayUnavailable("Nager.Date is unavailable and no cached holidays exist for this deadline")
 
     final = nominal
@@ -106,17 +129,19 @@ def deadline_details(conn, period_id=None):
         adjusted.append({"date": final.isoformat(), "reason": reason})
         final -= timedelta(days=1)
 
-    computed_at = datetime.now(MANILA).isoformat(timespec="seconds")
-    conn.execute(
-        "UPDATE clearance_periods SET final_deadline = ?, computed_at = ? WHERE period_id = ?",
-        (final.isoformat(), computed_at, period[0]),
-    )
+    computed_at = now.isoformat(timespec="seconds")
+    if period[3] != final.isoformat():
+        conn.execute(
+            "UPDATE clearance_periods SET final_deadline = ?, computed_at = ? WHERE period_id = ?",
+            (final.isoformat(), computed_at, period[0]),
+        )
     return {
         "term": period[1],
         "nominal_deadline": nominal.isoformat(),
         "final_deadline": final.isoformat(),
         "adjusted_for": adjusted,
-        "holidays_source": "date.nager.at" if api_ok else "cached",
+        "holidays_source": "date.nager.at" if refreshed and not refresh_failed else "cached",
+        "refresh_failed": refresh_failed,
         "computed_at": computed_at,
     }
 

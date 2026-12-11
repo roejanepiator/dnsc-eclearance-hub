@@ -3,7 +3,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict
 
-from ..clearance import clearance_summary, evaluate_clearance, get_clearance
+from ..clearance import clearance_summary, current_term, evaluate_clearance, get_clearance
 from ..db import get_db
 from ..security.audit import add_audit_event
 from ..security.deps import client_ip, require_roles
@@ -57,6 +57,10 @@ def _set_office_status(student_id, office_code, status, reason, academic_term, r
         row = conn.execute("SELECT status FROM students WHERE student_id = ?", (student_id,)).fetchone()
         if not row:
             raise HTTPException(404, "Student not found")
+        active = current_term(conn)
+        if term is not None and term != active:
+            # A decision saved under another term would be stored but never read: refuse it loudly.
+            raise HTTPException(400, f"academic_term must be the active term ({active})")
         if row[0] == "LOA":
             raise HTTPException(409, "LOA students remain on HOLD at all offices with reason ON_LOA")
         result = evaluate_clearance(
@@ -120,7 +124,7 @@ def post_clearance_summary(data: ClearanceSummaryRequest,
 
 
 @router.get("/{student_id}")
-def get_student_clearance(student_id: str,
+def get_student_clearance(student_id: str, request: Request,
                           user=Depends(require_roles("student", "staff", "admin"))):
     try:
         validate_student_id(student_id)
@@ -131,4 +135,7 @@ def get_student_clearance(student_id: str,
     with get_db() as conn:
         if not conn.execute("SELECT 1 FROM students WHERE student_id = ?", (student_id,)).fetchone():
             raise HTTPException(404, "Student not found")
+        if user["role"] in ("staff", "admin"):       # office staff looking up a student leave a trace (R16)
+            add_audit_event(conn, "VIEW_CLEARANCE", user["user_id"], user["role"], "student",
+                            student_id, client_ip(request))
         return get_clearance(conn, student_id)

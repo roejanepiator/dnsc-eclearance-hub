@@ -21,7 +21,8 @@ ACCOUNTING_COLUMNS = ("StudentNo", "Name", "Term", "Assessed", "Paid", "Balance"
 _STUDENT_ID = re.compile(r"[0-9]{4}-[0-9]{5}", re.ASCII)
 _USERNAME = re.compile(r"[a-z0-9][a-z0-9._-]{2,31}", re.ASCII)
 _PROGRAM = re.compile(r"[A-Z]{2,12}", re.ASCII)
-_TERM = re.compile(r"[0-9]{4}-[0-9]{4}", re.ASCII)
+_TERM = re.compile(r"(?:1S|2S|SUM) [0-9]{4}-[0-9]{4}", re.ASCII)       # same shape the importers store: 1S 2026-2027
+_ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", re.ASCII)
 _SLIP_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.ASCII)
 _ACTION = re.compile(r"[A-Z][A-Z_]{1,39}", re.ASCII)
 _FILENAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}", re.ASCII)
@@ -108,8 +109,21 @@ def validate_program_code(value, field="program"):
 
 def validate_academic_term(value, field="academic_term"):
     if not _TERM.fullmatch(_text(field, value)):
-        raise ValidationError(field, "must look like 2026-2027")
+        raise ValidationError(field, "must look like 1S 2026-2027")
     return value
+
+
+def validate_iso_date(value, field="date"):
+    """A real calendar date written YYYY-MM-DD (used by the audit-log from/to filters)."""
+    from datetime import date
+    text = _text(field, value)
+    try:
+        if not _ISO_DATE.fullmatch(text):
+            raise ValueError
+        date.fromisoformat(text)
+    except ValueError:
+        raise ValidationError(field, "must be a real date written YYYY-MM-DD") from None
+    return text
 
 
 def validate_report_format(value, field="format"):

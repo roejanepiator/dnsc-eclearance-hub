@@ -59,6 +59,21 @@ def get_key(which):
     return settings.starter_hmac_key if which == "starter" else (settings.import_hmac_key or settings.hmac_signing_key)
 
 
+SAMPLE_FILES = ("library_export_2026-11-20.xml", "accounting_balances_2026-11-20.csv")
+
+
+def find_sample_dir():
+    """Where the signed sample files live. A real run MOVES them out of drop_folder/ into archive/, so the
+    demo also looks at the instructor's starter kit and at the newest archive folder instead of crashing."""
+    candidates = [HUB / "drop_folder", HUB.parent / "starter_kit" / "drop_folder", HUB / "sample_data"]
+    candidates += sorted((HUB / "archive").glob("20*-*-*"), reverse=True)
+    for folder in candidates:
+        if all((folder / (n + s)).exists() for n in SAMPLE_FILES for s in ("", ".manifest.json")):
+            return folder
+    raise SystemExit("The signed sample files were not found. Restore hub/drop_folder/ from the starter kit "
+                     "(library_export_2026-11-20.xml, accounting_balances_2026-11-20.csv and their .manifest.json).")
+
+
 def run_demo(key):
     """Copy the starter files to hub/demo_run/, build a fresh database there and run twice."""
        
@@ -72,9 +87,10 @@ def run_demo(key):
         counter += 1
     drop = base / "drop_folder"
     drop.mkdir(parents=True)
-    for name in ("library_export_2026-11-20.xml", "accounting_balances_2026-11-20.csv"):
+    samples = find_sample_dir()
+    for name in SAMPLE_FILES:
         for suffix in ("", ".manifest.json"):
-            shutil.copy(HUB / "drop_folder" / (name + suffix), drop / (name + suffix))
+            shutil.copy(samples / (name + suffix), drop / (name + suffix))
     tampered = "accounting_balances_2026-11-21_tampered.csv"      # a different name so it can sit beside the real one
     shutil.copy(HUB / "tamper_tests" / "accounting_balances_2026-11-20.csv", drop / tampered)
     shutil.copy(HUB / "tamper_tests" / "accounting_balances_2026-11-20.csv.manifest.json",
@@ -94,9 +110,9 @@ def run_demo(key):
     print_summary(first)
 
     print("\n== Run 2: the same signed files are dropped again (replay)")
-    for name in ("library_export_2026-11-20.xml", "accounting_balances_2026-11-20.csv"):
+    for name in SAMPLE_FILES:
         for suffix in ("", ".manifest.json"):
-            shutil.copy(HUB / "drop_folder" / (name + suffix), drop / (name + suffix))
+            shutil.copy(samples / (name + suffix), drop / (name + suffix))
     second = run_drop_folder(conn, drop, key=key, echo=False, **paths)
     print_summary(second)
     conn.close()

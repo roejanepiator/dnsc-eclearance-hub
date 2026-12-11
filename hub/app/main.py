@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .db import init_db
-from .routes import (audit, auth, affairs, clearance, deadline, imports, reports, slips, students)
+from .routes import (audit, auth, affairs, clearance, deadline, imports, reports, slips, students, users)
 
 @asynccontextmanager
 async def lifespan(_app):
@@ -31,6 +31,7 @@ app.include_router(deadline.router)
 app.include_router(imports.router)
 app.include_router(reports.router)
 app.include_router(audit.router)
+app.include_router(users.router)
 
 app.mount("/client", StaticFiles(directory=CLIENT_DIR, html=True), name="client")
 
